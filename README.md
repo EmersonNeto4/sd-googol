@@ -19,6 +19,7 @@ Implementação em **Python + gRPC**.
 │   ├── WORKFLOW.md        # Divisão de tarefas, plano até à entrega e regras de git
 │   ├── mini_guide.md      # Notas das aulas sobre a arquitetura
 │   ├── enunciado_meta1.pdf
+│   ├── checklist_meta1.pdf   # Grelha de avaliação (cotações e pontos obrigatórios)
 │   ├── ficha3_enunciado.pdf
 │   └── img/               # Fotos dos quadros
 └── requirements.txt
@@ -65,3 +66,4 @@ python robot.py         # um ou mais robots
 - [Plano de trabalho e regras de git](docs/WORKFLOW.md)
 - [Notas das aulas](docs/mini_guide.md)
 - [Enunciado da Meta 1](docs/enunciado_meta1.pdf)
+- [Checklist de avaliação da Meta 1](docs/checklist_meta1.pdf)
