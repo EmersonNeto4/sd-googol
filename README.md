@@ -63,6 +63,7 @@ python robot.py         # um ou mais robots
 
 ## Documentação
 
+- [Regras do projeto](CLAUDE.md) (também lidas automaticamente pelo Claude Code)
 - [Plano de trabalho e regras de git](docs/WORKFLOW.md)
 - [Notas das aulas](docs/mini_guide.md)
 - [Enunciado da Meta 1](docs/enunciado_meta1.pdf)
