@@ -3,28 +3,57 @@ import grpc
 import index_pb2
 import index_pb2_grpc
 from google.protobuf import empty_pb2
-
+import queue
+import threading
+import time
+import sys
 
 class IndexServicer(index_pb2_grpc.IndexServicer):
     def __init__(self):
-        self.urlsToIndex = []
-        self.indexedItems = []
-        # TODO: This approach needs to become interactive. Use input() to create a rudimentary user interface to:
-        # When using input(), be Mindful of THREAD LOCKING!
-        # 1. Add urls for indexing
-        # 2. search indexed urls
-        # self.urlsToIndex.append("https://pt.wikipedia.org/wiki/Wikip%C3%A9dia:P%C3%A1gina_principal")
-        self.urlsToIndex.append("https://www.uc.pt/")
+        self.urlsToIndex = queue.Queue()
+        self.indexedItems = {}
+        self.lock = threading.Lock()
+        self.urlsToIndex.put("https://www.uc.pt/")
+        # Novas variáveis para estatísticas
+        self.request_count = 0
+        self.timestamp = time.time()
+
+    def addToIndex(self, request, context):
+        with self.lock:
+            if request.word not in self.indexedItems:
+                self.indexedItems[request.word] = []
+            if request.url not in self.indexedItems[request.word]:
+                self.indexedItems[request.word].append(request.url)
+        return empty_pb2.Empty()
+
+    def searchWord(self, request, context):
+        urls_encontrados = self.indexedItems.get(request.word, [])
+        return index_pb2.SearchWordResponse(urls=urls_encontrados)
 
     def putNew(self, request, context):
         print(request.url)
-        self.urlsToIndex.append(request.url)
+        self.urlsToIndex.put(request.url)
         return empty_pb2.Empty()
 
     def takeNext(self, request, context):
+        with self.lock:
+            self.request_count += 1
+            if self.request_count % 10 == 0:
+                current_time = time.time()
+                elapsed_time = current_time - self.timestamp
+                tempo_medio = elapsed_time / 10.0
+                
+                # sys.getsizeof na queue acede à estrutura subjacente
+                memoria_usada = sys.getsizeof(self.urlsToIndex.queue) + sys.getsizeof(self.indexedItems)
+                
+                print(f"\n[ESTATÍSTICAS] 10 páginas processadas.")
+                print(f"Tempo médio por página: {tempo_medio:.4f} segundos")
+                print(f"Memória aproximada (Queue + Índice): {memoria_usada} bytes\n")
+                
+                self.timestamp = current_time
+        
         print("takeNext() called sending an URL")
-        return index_pb2.TakeNextResponse(url=self.urlsToIndex[0])
-
+        return index_pb2.TakeNextResponse(url=self.urlsToIndex.get())
 
 
 def serve():
