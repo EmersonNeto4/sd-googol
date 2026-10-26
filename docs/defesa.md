@@ -18,7 +18,7 @@ No fim serve de base ao relatório (≤1200 palavras) e às docstrings. Antes da
 | Um `threading.Lock` à volta do índice e das estatísticas | O servidor gRPC atende cada pedido numa thread (`ThreadPoolExecutor(max_workers=10)`). "Ver se a palavra existe e depois criá-la" não é atómico | Sem lock: dois robots podem criar a mesma entrada ao mesmo tempo e uma das atualizações perde-se |
 | `searchWord` copia o resultado com o lock | Um robot pode estar a acrescentar ao mesmo `set` enquanto ele é lido (`RuntimeError: Set changed size during iteration`) | Ler sem lock |
 | `takeNext` com `get(timeout=1)` e URL vazio quando a fila está vazia | Com `get()` bloqueante, 10 robots à espera ocupam as 10 threads do servidor e nem o `putNew` do cliente é atendido (deadlock) | `get()` sem timeout |
-| O robot envia cada palavra **distinta** uma vez por página (`set`) | Antes havia uma chamada RPC por cada ocorrência: cerca de 2 s por página | Enviar todas as ocorrências |
+| O robot envia cada palavra **distinta** uma vez por página (`set`) | Menos chamadas RPC por página. O ganho medido foi pequeno (1 robot, 25 s: 16 páginas contra 14), porque o tempo vai quase todo no download das páginas | Enviar todas as ocorrências |
 | `urljoin(url, href)` nos links | Converte links relativos (`/governo`) em absolutos, tal como o `abs:href` do jsoup | `startswith('http')` sozinho, que deitava fora os links relativos |
 | `requests.get(..., timeout=10)` | Uma página que não responde prenderia o robot para sempre | Sem timeout |
 | Cliente separado do servidor (`client.py`) | Separação de responsabilidades: o `input()` no servidor bloqueava e misturava UI com lógica (passo 9) | Ciclo de `input()` dentro do servidor (passo 8) |
