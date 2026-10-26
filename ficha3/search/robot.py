@@ -34,7 +34,7 @@ def run():
                     texto = soup.get_text(separator=' ')
                     # Pequena limpeza para remover pontuação colada e uniformizar em minúsculas.
                     # O set tira as palavras repetidas: uma chamada addToIndex por palavra distinta
-                    # e não por cada ocorrência (era isto que tornava o robot lento).
+                    # e não por cada ocorrência (menos RPCs; o tempo vai sobretudo no download).
                     palavras = {p.strip('.,()[]{}"\'').lower() for p in texto.split()}
                     palavras.discard('')
                     for palavra in palavras:
