@@ -1,0 +1,86 @@
+# Decisões técnicas e preparação da defesa
+
+Registo das decisões à medida que o projeto avança. Para cada decisão: **o quê**, **porquê** e **que alternativa foi rejeitada**.
+No fim serve de base ao relatório (≤1200 palavras) e às docstrings. Antes da defesa, cada um lê **tudo**, não só a sua parte.
+
+**Regra:** quem toma uma decisão ou corrige um problema não óbvio acrescenta aqui uma linha no mesmo PR.
+
+---
+
+## Ficha 3 (base do projeto)
+
+### Decisões
+
+| Decisão | Porquê | Alternativa rejeitada |
+|---|---|---|
+| Fila de URLs em `queue.Queue` | É dinâmica e thread-safe por dentro, com `put` e `get` em FIFO | Array de tamanho fixo (pergunta 4) |
+| Índice em `dict[str, set[str]]` | Não guarda URLs repetidos para a mesma palavra, e o `in` é O(1) | `dict[str, list]`: o `in` é O(n) e é preciso verificar duplicados à mão |
+| Um `threading.Lock` à volta do índice e das estatísticas | O servidor gRPC atende cada pedido numa thread (`ThreadPoolExecutor(max_workers=10)`). "Ver se a palavra existe e depois criá-la" não é atómico | Sem lock: dois robots podem criar a mesma entrada ao mesmo tempo e uma das atualizações perde-se |
+| `searchWord` copia o resultado com o lock | Um robot pode estar a acrescentar ao mesmo `set` enquanto ele é lido (`RuntimeError: Set changed size during iteration`) | Ler sem lock |
+| `takeNext` com `get(timeout=1)` e URL vazio quando a fila está vazia | Com `get()` bloqueante, 10 robots à espera ocupam as 10 threads do servidor e nem o `putNew` do cliente é atendido (deadlock) | `get()` sem timeout |
+| O robot envia cada palavra **distinta** uma vez por página (`set`) | Antes havia uma chamada RPC por cada ocorrência: cerca de 2 s por página | Enviar todas as ocorrências |
+| `urljoin(url, href)` nos links | Converte links relativos (`/governo`) em absolutos, tal como o `abs:href` do jsoup | `startswith('http')` sozinho, que deitava fora os links relativos |
+| `requests.get(..., timeout=10)` | Uma página que não responde prenderia o robot para sempre | Sem timeout |
+| Cliente separado do servidor (`client.py`) | Separação de responsabilidades: o `input()` no servidor bloqueava e misturava UI com lógica (passo 9) | Ciclo de `input()` dentro do servidor (passo 8) |
+
+### Limitações conhecidas (o projeto resolve-as)
+
+- **Não há registo de URLs visitados.** O mesmo URL volta à fila sempre que outra página aponta para ele, e é indexado outra vez. No projeto: conjunto de visitados ou filtro de Bloom.
+- **Uma chamada RPC por palavra.** No projeto, o downloader envia a página inteira numa só mensagem (palavras, título, citação, links).
+- **Se um robot falha a meio, o URL perde-se.** No projeto, a Queue tem a fila "em processamento" com timer, e o URL volta à fila se o timer expirar.
+- **Tudo em memória e num único servidor.** Se o servidor cair, perde-se tudo. No projeto: Barrels replicados e com persistência.
+- **`localhost:8183` fixo no código.** No projeto: ficheiro `.properties` (penalização de -10 se não correr em várias máquinas).
+
+### Respostas às perguntas da ficha
+
+- **P4. E se a fila de URLs tiver tamanho fixo?** Quando enche, ou se perdem URLs ou é preciso rejeitá-los. Também obriga a gerir índices à mão para ter o comportamento de FIFO. Uma estrutura dinâmica com `add` e `removeFirst` evita as duas coisas.
+- **P7. O índice e a fila são thread-safe?** A `queue.Queue` é. O `dict` não, para operações compostas: cada operação isolada é atómica em CPython por causa do GIL, mas "verificar e depois inserir" são duas operações, e pode haver outra thread pelo meio. Daí o `Lock`.
+- **Extra 1. Partições de rede?** O robot recebe `grpc.RpcError` e para. O URL que tinha retirado da fila perde-se, porque não há confirmação de que foi processado.
+- **Extra 2. E se o Indexer falhar?** É um ponto único de falha, e o índice e a fila estão só em memória. Para ser tolerante a falhas: persistência, réplicas e failover. É exatamente a arquitetura do Googol (Barrels replicados e uma Gateway que repete o pedido noutro Barrel).
+- **Extra 3. Como escalar para milhões de URLs?**
+  - Mais downloaders em paralelo.
+  - Enviar por página e não por palavra.
+  - Usar *document ids* em vez de URLs completos.
+  - Filtro de Bloom para os URLs visitados.
+  - Partir o índice por palavra entre vários servidores (*sharding*).
+
+---
+
+## Googol (Meta 1)
+
+*Preencher à medida que cada componente fica pronto.*
+
+### `googol.proto` (contrato)
+
+| Decisão | Porquê | Alternativa rejeitada |
+|---|---|---|
+
+### Queue · Downloaders · multicast fiável (Emerson)
+
+| Decisão | Porquê | Alternativa rejeitada |
+|---|---|---|
+
+### Barrels · Gateway · Cliente (Gonçalo)
+
+| Decisão | Porquê | Alternativa rejeitada |
+|---|---|---|
+
+### Perguntas prováveis na defesa
+
+- Como garantem que os Barrels ficam iguais se um falhar a meio de um multicast?
+- O que acontece a um URL se o downloader morrer a meio?
+- Como é que a Gateway escolhe o Barrel e o que faz quando ele falha?
+- Porque é que as estatísticas são por stream e não por refresh?
+- Como é que um Barrel que volta recupera o estado?
+
+---
+
+## Tabela de testes
+
+*Vai diretamente para o relatório.*
+
+| # | Teste | Como | Resultado esperado | Pass/Fail |
+|---|---|---|---|---|
+| F1 | Ficha 3: indexar e pesquisar | 1 servidor + 1 robot durante 25 s, pesquisar "universidade" | Devolve URLs da UC | Pass (26/10): 14 páginas, 13 URLs |
+| F2 | Ficha 3: vários robots em simultâneo | 1 servidor + 2 robots durante 25 s | As páginas são divididas entre os robots, sem erros de concorrência, e as estatísticas aparecem a cada 10 pedidos | Pass (26/10): 14 + 12 páginas, 0,9 s/página |
+| F3 | Ficha 3: página que falha | Robot recebe um URL com 403/503 | Regista o erro e passa ao URL seguinte | Pass (26/10) |

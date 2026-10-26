@@ -5,24 +5,31 @@ O professor indicou que este código pode ser reutilizado no projeto, desde que 
 
 Enunciado: [../docs/ficha3_enunciado.pdf](../docs/ficha3_enunciado.pdf)
 
-## O que falta fazer (resumo do enunciado)
+## Executar
+
+A partir de `ficha3/search/`, depois de gerar o código gRPC (ver o [README principal](../README.md)), cada um num terminal:
+
+```bash
+python indexServer.py   # servidor na porta 8183
+python robot.py         # um ou mais robots
+python client.py        # URL (http...) para indexar, qualquer outra coisa para pesquisar
+```
+
+## Estado (resumo do enunciado)
 
 **Parte 1: RPC**
-- [ ] Gerar o código gRPC a partir de `search/protos/index.proto`
-- [ ] `takeNext()` retira e devolve o primeiro URL da fila (hoje devolve sempre `urlsToIndex[0]` sem o remover)
-- [ ] `addToIndex(word, url)` e `searchWord(word)` no servidor (ainda não existem em `indexServer.py`)
-- [ ] `robot.py`: tokenizar o texto, chamar `addToIndex` por palavra e `putNew` por cada link (`select("a[href]")`), em ciclo
+- [x] Gerar o código gRPC a partir de `search/protos/index.proto`
+- [x] `takeNext()` retira e devolve o primeiro URL da fila
+- [x] `addToIndex(word, url)` e `searchWord(word)` no servidor
+- [x] `robot.py`: tokenizar o texto, chamar `addToIndex` por palavra e `putNew` por cada link, em ciclo
 
 **Parte 2: Estruturas de dados**
-- [ ] Fila de URLs como `Queue`/`deque` e índice como `dict[str, set[str]]`
-- [ ] Testar com vários robots e garantir thread-safety (locks)
+- [x] Fila de URLs como `queue.Queue` e índice como `dict[str, set[str]]`
+- [x] Thread-safety com um `threading.Lock` no índice e nas estatísticas
 
 **Parte 3: UI, estatísticas e tolerância a falhas**
-- [ ] Ciclo interativo no servidor (`http...` → indexar, resto → pesquisar)
-- [ ] Separar para um `client.py`
-- [ ] Estatísticas a cada 10 `takeNext()`: tempo e memória
+- [x] Interação com o utilizador, feita diretamente num `client.py` separado (passos 8 e 9)
+- [x] Estatísticas a cada 10 `takeNext()`: tempo médio por página e memória
 - [ ] *(Opcional)* callback/stream de estatísticas dos robots, persistência, redistribuição de trabalho
 
-## Nota
-
-O `indexServer_with_stats.py` original tem erros: usa `request.item`, `index_pb2.PutResponse`, `self.timestamp` e `self.indexItems`, que não existem. Serve só como referência para as estatísticas.
+As decisões e as respostas às perguntas da ficha estão em [../docs/defesa.md](../docs/defesa.md).
