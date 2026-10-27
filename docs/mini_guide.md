@@ -39,7 +39,6 @@ Notas da aula de 2026-10-20 sobre a arquitetura do projeto.
 ## Arquitetura geral
 
 ```mermaid
-%%{init: {"theme": "dark"}}%%
 flowchart TD
     C1["Cliente"] -->|RPC| GW["Gateway"]
     C2["Cliente"] -->|RPC| GW
