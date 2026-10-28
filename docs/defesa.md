@@ -29,7 +29,7 @@ No fim serve de base ao relatório (≤1200 palavras) e às docstrings. Antes da
 - **Uma chamada RPC por palavra.** No projeto, o downloader envia a página inteira numa só mensagem (palavras, título, citação, links).
 - **Se um robot falha a meio, o URL perde-se.** No projeto, a Queue tem a fila "em processamento" com timer, e o URL volta à fila se o timer expirar.
 - **Tudo em memória e num único servidor.** Se o servidor cair, perde-se tudo. No projeto: Barrels replicados e com persistência.
-- **`localhost:8183` fixo no código.** No projeto: ficheiro `.properties` (penalização de -10 se não correr em várias máquinas).
+- **`localhost:8183` fixo no código.** No projeto: ficheiros `.env` lidos com o `python-dotenv` (penalização de -10 se não correr em várias máquinas).
 
 ### Respostas às perguntas da ficha
 
@@ -52,8 +52,27 @@ No fim serve de base ao relatório (≤1200 palavras) e às docstrings. Antes da
 
 ### `googol.proto` (contrato)
 
+Decidido em conjunto a 27/10.
+
 | Decisão | Porquê | Alternativa rejeitada |
 |---|---|---|
+| Os barrels **registam-se na Gateway** (`RegisterBarrel`), e os downloaders pedem a lista à Gateway (`GetBarrels`) | Um barrel novo ou que volta aparece sozinho, sem mudar a configuração dos outros | Lista fixa de barrels na configuração |
+| A **Queue é um processo separado** (`UrlQueue`) | Fica isolada: a Gateway e os downloaders só a conhecem pelo contrato. É o que está no quadro da aula | Fila dentro da Gateway ou dos barrels (o enunciado permite) |
+| **Uma chamada por página** (`StorePage` com URL, título, citação, palavras e links) | Mais barato (2 chamadas por página com 2 barrels, em vez de 1 por palavra) e atómico: o barrel tem a página toda ou não tem nada | `addToIndex(palavra, url)` como na ficha 3 |
+| `StorePage` é **idempotente** | Se uma confirmação se perder, o downloader reenvia e não fica nada duplicado. É a base do multicast fiável (enviar a todos e repetir até cada um confirmar) | Detetar duplicados com números de sequência |
+| **Recuperação por cópia integral** (`GetSnapshot`, stream de páginas): o barrel regista-se com `ready=false`, copia as páginas de um barrel pronto e regista-se outra vez com `ready=true` | Registar antes de copiar garante que as páginas enviadas durante a cópia também chegam, e todos ficam no mesmo ponto. Conta também para o extra "novo barrel sincroniza-se com os existentes" | Pedir só o que faltou (exige saber o que cada barrel tem) |
+| O índice invertido e os backlinks são **reconstruídos a partir das páginas** | Basta copiar e persistir páginas; o resto deriva delas | Copiar as três estruturas em separado |
+| **Estatísticas por stream gRPC** (`SubscribeStats`) | O enunciado proíbe o refresh, e é o equivalente gRPC do callback RMI (ficha 3, passo 11). O cliente não precisa de abrir uma porta | Polling (proibido); callback com o cliente como servidor gRPC |
+| **Paginação sem estado** (`page` no `SearchRequest`) | Qualquer barrel responde a qualquer página, por isso o failover a meio da paginação funciona | `nextPage()` com estado guardado na Gateway ou no barrel |
+| `PutUrls` aceita **vários URLs de uma vez** e uma flag `priority` | Todos os links de uma página numa só chamada; o pedido do cliente vai para o início da fila | Uma chamada por link |
+| A Queue **ignora URLs já vistos** (exceto com `priority`) | Evita indexar a mesma página vezes sem fim (limitação da ficha 3) | Reindexar sempre |
+| **Configuração em ficheiros `.env` com o `python-dotenv`**: `googol.env` partilhado e um `barrelN.env` por barrel, lidos pelo `config.py`; as variáveis de ambiente prevalecem | O professor indicou o `python-dotenv` como o equivalente em Python aos `.properties` que a checklist pede (-5). O que muda por instância fica num ficheiro próprio, e uma variável de ambiente muda um valor só numa execução | Leitor de `.properties` feito à mão; valores no código |
+
+**Em aberto:**
+- Quem normaliza os termos da pesquisa (minúsculas, sem stopwords): a Gateway ou o barrel?
+- Limite de tentativas no `FailUrl` (um URL que falha sempre não pode voltar à fila para sempre).
+- O top 10 das pesquisas perde-se se a Gateway reiniciar. Persistir?
+- **Se a Gateway reiniciar, perde o registo dos barrels.** Proposta: cada barrel repete o `RegisterBarrel` de X em X segundos (serve também de heartbeat, e a Gateway deixa de usar um barrel que deixou de se registar). Sem isto falha o item da checklist "A gateway recupera de quaisquer avarias internas" (5 pontos).
 
 ### Queue · Downloaders · multicast fiável (Emerson)
 
@@ -75,9 +94,9 @@ No fim serve de base ao relatório (≤1200 palavras) e às docstrings. Antes da
 
 ---
 
-## Tabela de testes
+## Testes da ficha 3
 
-*Vai diretamente para o relatório.*
+*Os testes do Googol estão na tabela do [relatório](relatorio.md#5-testes).*
 
 | # | Teste | Como | Resultado esperado | Pass/Fail |
 |---|---|---|---|---|

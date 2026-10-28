@@ -1,0 +1,117 @@
+# Googol — Relatório da Meta 1
+
+Sistemas Distribuídos 2026/27 · LIACD, Universidade de Coimbra
+**Grupo:** Emerson Neto · Gonçalo Bento
+
+<!--
+NOTAS PARA NÓS (comentários HTML: não aparecem no documento final)
+
+- Limite: cerca de 1200 palavras no total (enunciado, 5.2). Orçamento por secção:
+    1. Arquitetura ............ ~350   (checklist: 2 pontos)
+    2. RPC e failover .......... ~300   (2 pontos)
+    3. Replicação .............. ~300   (2 pontos)
+    4. Distribuição de tarefas .. ~80   (1 ponto)
+    5. Testes .................. tabela (2 pontos)
+- Quando um componente fica pronto, a secção dele é atualizada NO MESMO PR, e os testes feitos entram na tabela.
+- O porquê de cada decisão está em docs/defesa.md. Aqui fica só o resumo que o avaliador precisa.
+- Texto marcado com [RASCUNHO] descreve o desenho decidido; confirmar quando estiver implementado.
+-->
+
+## 1. Arquitetura de software
+
+<!-- ~350 palavras. Componentes, quem comunica com quem, organização do código, configuração. -->
+
+O Googol tem cinco programas, que comunicam por gRPC e podem correr em máquinas diferentes:
+
+```mermaid
+flowchart LR
+    C["Cliente"] -->|gRPC| GW["Gateway"]
+    GW -->|PutUrls| Q["UrlQueue"]
+    D["Downloaders"] -->|TakeUrl / AckUrl / FailUrl / PutUrls| Q
+    D -->|StorePage, para todos| B1[("Barrel 1")]
+    D -->|StorePage, para todos| B2[("Barrel 2")]
+    GW -->|Search / GetBacklinks / GetStatus| B1
+    GW -->|Search / GetBacklinks / GetStatus| B2
+    B1 -.->|RegisterBarrel| GW
+    B2 -.->|RegisterBarrel| GW
+```
+
+- **Cliente:** interface de linha de comandos. Fala apenas com a Gateway.
+- **Gateway:** ponto de entrada do sistema. Não guarda dados do índice: para cada pesquisa escolhe um barrel pronto e, se ele falhar, repete o pedido noutro. Mantém o registo dos barrels e envia as estatísticas aos clientes.
+- **UrlQueue:** processo separado com duas filas, "por processar" e "em processamento" (com timer). Os URLs pedidos pelo cliente entram no início da fila, e os URLs já vistos são ignorados.
+- **Downloaders:** vários em paralelo. Cada um retira um URL da fila (cada URL é entregue a um só downloader), descarrega e analisa a página com o BeautifulSoup, envia a página a todos os barrels e devolve à fila os links encontrados.
+- **Barrels:** réplicas idênticas do índice, cada uma com a sua persistência. Guardam as páginas (URL, título, citação, palavras, links) e derivam delas o índice invertido e as ligações recebidas por cada página.
+
+[RASCUNHO] **Organização do código:** cada programa é um módulo em `googol/` (`gateway.py`, `barrel.py`, `queue_server.py`, `downloader.py`, `client.py`). O contrato gRPC está em `googol/protos/googol.proto`.
+
+**Configuração:** ficheiros `.env` em `googol/config/`, lidos com o `python-dotenv`, o equivalente em Python aos ficheiros `.properties`. Um ficheiro é partilhado (endereços da Gateway e da Queue) e há um por barrel (id, porta, IP, ficheiro de dados). Uma variável de ambiente com o mesmo nome prevalece. Mudar de máquina não obriga a mexer no código.
+
+## 2. Funcionamento do RPC e failover
+
+<!-- ~300 palavras. Interfaces remotas, o stream de estatísticas, e o que acontece quando cada componente falha. -->
+
+O contrato tem três serviços:
+
+| Serviço | Métodos | Chamado por |
+|---|---|---|
+| `Gateway` | `IndexUrl`, `Search`, `GetBacklinks`, `SubscribeStats` (stream), `RegisterBarrel`, `GetBarrels` | Cliente, barrels, downloaders |
+| `Barrel` | `StorePage`, `Search`, `GetBacklinks`, `GetStatus`, `GetSnapshot` (stream) | Downloaders, Gateway, outros barrels |
+| `UrlQueue` | `PutUrls`, `TakeUrl`, `AckUrl`, `FailUrl` | Gateway, downloaders |
+
+**Pesquisa:** devolve as páginas que contêm todos os termos, ordenadas pelo número de ligações recebidas, 10 por página. A página pedida vai em cada pedido (sem estado no servidor), por isso qualquer barrel responde a qualquer página.
+
+**Estatísticas em tempo real:** o cliente chama `SubscribeStats` uma vez e o stream fica aberto. A Gateway só envia uma mensagem quando algo muda: top 10 das pesquisas, barrels ativos com o tamanho do índice e tempo médio de resposta de cada um, em décimas de segundo. É o equivalente gRPC de um callback RMI, e cancelar o stream termina a subscrição.
+
+[RASCUNHO] **Failover:**
+- *Barrel falha a meio de uma pesquisa:* a Gateway recebe `grpc.RpcError` e repete o pedido noutro barrel pronto.
+- *Downloader falha a meio:* o URL fica em "em processamento" até o timer expirar e volta à fila, sendo processado por outro downloader.
+- *Gateway falha:* o cliente repete o pedido até a Gateway voltar. <!-- Completar: como os barrels voltam a registar-se. -->
+
+## 3. Replicação e multicast fiável
+
+<!-- ~300 palavras. Protocolo de envio para os barrels, garantia de que ficam iguais, recuperação. -->
+
+[RASCUNHO] Os barrels têm de ter exatamente a mesma informação, mesmo com avarias de omissão.
+
+**Envio (multicast fiável sobre gRPC):** depois de processar uma página, o downloader pede à Gateway a lista de barrels e chama `StorePage` em cada um, com a página inteira numa só mensagem. Repete o envio a cada barrel até receber confirmação. Só depois confirma o URL à fila (`AckUrl`). Se não conseguir entregar, usa `FailUrl` e o URL volta à fila.
+
+**Sem duplicados:** o `StorePage` é idempotente. Guardar a mesma página duas vezes deixa o mesmo estado, por isso repetir um envio cuja confirmação se perdeu é seguro.
+
+**Recuperação de um barrel:** ao arrancar, o barrel carrega o seu ficheiro e regista-se na Gateway com `ready=false`. A partir daí recebe as páginas novas dos downloaders, mas ainda não responde a pesquisas. Depois pede a um barrel pronto todas as páginas (`GetSnapshot`, em stream) e guarda-as com a mesma lógica do `StorePage`. No fim regista-se com `ready=true`. Registar antes de copiar garante que nenhuma página enviada durante a cópia se perde. O mesmo mecanismo serve para juntar um barrel novo aos existentes.
+
+## 4. Distribuição de tarefas
+
+<!-- ~80 palavras. -->
+
+Seguimos a primeira divisão proposta no enunciado (secção 5.3):
+
+| Emerson Neto | Gonçalo Bento |
+|---|---|
+| UrlQueue, Downloaders, multicast fiável para os barrels e recuperação dos barrels | Gateway, componente RPC dos barrels (pesquisa, ligações, estatísticas) e Cliente |
+
+O contrato gRPC, os testes de falhas e este relatório foram feitos em conjunto.
+
+## 5. Testes
+
+<!-- Uma linha por teste. Pass/Fail com a data em que foi corrido. Os testes seguem os itens da checklist. -->
+
+| # | Teste | Como | Resultado esperado | Pass/Fail |
+|---|---|---|---|---|
+| T1 | Indexar URL do utilizador | Cliente indexa um URL e pesquisa uma palavra dessa página | A página aparece nos resultados | — |
+| T2 | Indexação iterativa | Indexar um URL e esperar | As páginas ligadas a partir dele também aparecem | — |
+| T3 | Pesquisa com vários termos | Pesquisar dois termos | Só páginas com os dois termos | — |
+| T4 | Ordenação por relevância | Comparar o número de ligações dos resultados | Ordem decrescente de ligações recebidas | — |
+| T5 | Ligações para uma página | Pedir as ligações de um resultado | Lista das páginas que apontam para ele | — |
+| T6 | Paginação | Pesquisa com mais de 10 resultados | 10 por página, e a seguinte continua | — |
+| T7 | Estatísticas em tempo real | Cliente A nas estatísticas, cliente B pesquisa | A atualiza sem refresh | — |
+| T8 | Barrels idênticos | Indexar com 2 barrels e comparar `GetStatus` | Mesmo número de páginas e de palavras | — |
+| T9 | Serviço com um só barrel | Desligar um barrel e pesquisar | A pesquisa continua a funcionar | — |
+| T10 | Barrel falha a meio de uma pesquisa | Desligar o barrel escolhido durante o pedido | A Gateway responde a partir do outro | — |
+| T11 | Recuperação de um barrel | Desligar um barrel, indexar mais páginas, voltar a ligá-lo | Fica com o mesmo estado que o outro | — |
+| T12 | Balanceamento de carga | Várias pesquisas seguidas | São distribuídas pelos barrels | — |
+| T13 | Downloaders em paralelo | 2 downloaders ao mesmo tempo | Processam URLs diferentes | — |
+| T14 | Cada URL num só downloader | Registos dos 2 downloaders | Nenhum URL processado duas vezes | — |
+| T15 | Downloader falha a meio | Desligar um downloader durante uma página | O URL volta à fila e outro processa-o | — |
+| T16 | Gateway falha | Reiniciar a Gateway com um cliente ligado | O cliente faz retry e continua | — |
+| T17 | Várias máquinas | Configuração da defesa em 2 máquinas | Tudo funciona entre máquinas | — |
+| T18 | Estado limpo | Apagar os dados e arrancar | Barrels e fila começam vazios | — |

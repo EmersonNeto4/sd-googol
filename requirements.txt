@@ -3,3 +3,4 @@ grpcio-tools
 requests
 beautifulsoup4
 psutil
+python-dotenv
