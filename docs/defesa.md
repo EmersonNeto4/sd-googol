@@ -72,7 +72,7 @@ Decidido em conjunto a 27/10.
 - Quem normaliza os termos da pesquisa (minúsculas, sem stopwords): a Gateway ou o barrel?
 - Limite de tentativas no `FailUrl` (um URL que falha sempre não pode voltar à fila para sempre).
 - O top 10 das pesquisas perde-se se a Gateway reiniciar. Persistir?
-- **Se a Gateway reiniciar, perde o registo dos barrels.** Proposta: cada barrel repete o `RegisterBarrel` de X em X segundos (serve também de heartbeat, e a Gateway deixa de usar um barrel que deixou de se registar). Sem isto falha o item da checklist "A gateway recupera de quaisquer avarias internas" (5 pontos).
+- ~~**Se a Gateway reiniciar, perde o registo dos barrels.**~~ Resolvido: cada barrel repete o `RegisterBarrel` de 5 em 5 s, e a Gateway tira da lista os barrels que deixam de responder ao `GetStatus`.
 
 ### Queue · Downloaders · multicast fiável (Emerson)
 
@@ -93,6 +93,17 @@ O **tamanho do índice** nas estatísticas é o **número de palavras** do barre
 
 | Decisão | Porquê | Alternativa rejeitada |
 |---|---|---|
+
+**Gateway:**
+
+| Decisão | Porquê | Alternativa rejeitada |
+|---|---|---|
+| Barrel escolhido à vez (round-robin), por ordem de id; se falhar, tenta o seguinte | Simples, espalha a carga por todos os barrels (checklist: balanceamento) e o mesmo ciclo faz o failover | Aleatório; escolher pelo tempo médio de resposta |
+| Uma thread pede o `GetStatus` a cada barrel de 2 em 2 s; quem não responde sai da lista | Atualiza o tamanho do índice nas estatísticas e tira os barrels mortos da lista que os downloaders recebem. Como os barrels repetem o registo, um barrel que volte entra de novo sozinho | Esperar que uma pesquisa falhe para descobrir que o barrel morreu |
+| `SubscribeStats` compara as estatísticas com as últimas enviadas e só envia se forem diferentes; um `threading.Condition` acorda os streams quando há uma pesquisa, um registo ou uma mudança no tamanho do índice | O cliente só recebe mensagens quando algo muda (o enunciado proíbe o refresh). O `wait(timeout=1)` serve só para ver se o cliente cancelou | Enviar de X em X segundos (seria refresh) |
+| Só a página 0 de uma pesquisa conta para o top 10 | Ver a página 2 não é uma pesquisa nova | Contar todos os pedidos |
+| `max_workers=20` no servidor | Cada cliente subscrito ocupa uma thread enquanto o stream está aberto. É o mesmo problema do `takeNext` bloqueante da ficha 3 | Ficar com 10 |
+| Se a fila ou nenhum barrel responderem, a Gateway devolve `UNAVAILABLE` e o cliente repete | O pedido não se perde e a Gateway não fica presa | A Gateway repetir sozinha (o cliente ficava à espera sem saber de nada) |
 
 ### Perguntas prováveis na defesa
 

@@ -94,6 +94,12 @@ $env:GATEWAY_HOST="192.168.1.10"; python barrel.py config/barrel1.env
 
 *A preencher à medida que os componentes ficam prontos (ordem de arranque e comandos). Todos os comandos correm a partir de `googol/`.*
 
+Gateway (uma só, de preferência a primeira a arrancar; os barrels esperam por ela):
+
+```bash
+python gateway.py
+```
+
 ## Documentação
 
 - [Relatório](docs/relatorio.md)
