@@ -54,10 +54,15 @@ Contexto completo: [docs/WORKFLOW.md](docs/WORKFLOW.md) (divisão e plano), [doc
 ## 5. Pontos obrigatórios (penalizações da checklist)
 
 - **O projeto tem de correr em várias máquinas (-10).** Nunca escrever `localhost`, IPs ou portas fixos no código. Os servidores fazem bind a `0.0.0.0`.
-- **A configuração fica num ficheiro `.properties` lido no arranque (-5).** Mudar endereços ou portas não pode obrigar a mexer no código.
+- **A configuração fica em ficheiros `.env` lidos no arranque com o `python-dotenv` (-5).** É o equivalente em Python aos `.properties` que a checklist pede, como indicado pelo professor. Todo o acesso passa pelo `googol/config.py`. Mudar endereços ou portas não pode obrigar a mexer no código.
 - **Sem crashes nem exceções por tratar (-5).** Tratar sempre `grpc.RpcError`, timeouts e falhas de rede ou de download. O cliente faz retry se a Gateway falhar, e nenhuma operação fica a meio.
 - **Código legível e documentado (-5).** Cada módulo, classe e método RPC tem docstring. O relatório pode ser escrito nas próprias docstrings.
 - **Tem de ser possível apagar os dados de teste** e arrancar com o estado limpo.
 - **O código corre em Python 3.10 ou superior.** Cada dependência nova é acrescentada ao `requirements.txt`.
 - **O `README.md` tem de chegar para instalar e executar o projeto** sem nenhum de nós presente: ordem de arranque, configuração e comandos. Atualizar o README sempre que um componente muda a forma de arrancar.
 - **Relatório com cerca de 1200 palavras no máximo.** Tem de incluir: arquitetura, RPC e failover, replicação e multicast fiável, distribuição de tarefas, e tabela de testes (descrição + pass/fail).
+
+## 6. Documentação
+
+- **[docs/relatorio.md](docs/relatorio.md) é o relatório de entrega.** Segue a estrutura da checklist e respeita o orçamento de palavras de cada secção. Quando um componente fica pronto, a secção dele é atualizada no mesmo PR, e cada teste feito entra na tabela de testes.
+- **[docs/defesa.md](docs/defesa.md) é o registo interno das decisões** (o quê, porquê, alternativa rejeitada) e a preparação da defesa. Não vai para o ZIP como relatório: é a fonte de onde o relatório resume.

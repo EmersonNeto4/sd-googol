@@ -16,6 +16,8 @@ Implementação em **Python + gRPC**.
 │       └── robot.py
 ├── googol/            # Código do projeto (Gateway, Barrels, Downloaders, Queue, Cliente)
 ├── docs/
+│   ├── relatorio.md       # Relatório de entrega (≤1200 palavras)
+│   ├── defesa.md          # Registo das decisões técnicas e preparação da defesa
 │   ├── WORKFLOW.md        # Divisão de tarefas, plano até à entrega e regras de git
 │   ├── mini_guide.md      # Notas das aulas sobre a arquitetura
 │   ├── enunciado_meta1.pdf
@@ -43,6 +45,15 @@ pip install -r requirements.txt
 
 Os ficheiros `*_pb2.py` e `*_pb2_grpc.py` não estão no repositório. Têm de ser gerados sempre que o `.proto` muda:
 
+Googol (gera `googol/googol_pb2.py` e `googol/googol_pb2_grpc.py`), a partir da raiz do repositório:
+
+```bash
+cd googol/protos
+python -m grpc_tools.protoc -I. --python_out=.. --grpc_python_out=.. googol.proto
+```
+
+Ficha 3, a partir da raiz do repositório:
+
 ```bash
 cd ficha3/search/protos
 python -m grpc_tools.protoc -I. --python_out=.. --grpc_python_out=.. index.proto
@@ -59,10 +70,33 @@ python robot.py         # um ou mais robots
 
 ## Executar o Googol
 
-*A preencher à medida que os componentes ficam prontos (ordem de arranque, portas, argumentos).*
+### Configuração
+
+Toda a configuração está em `googol/config/`, em ficheiros `.env` (uma `CHAVE=valor` por linha) lidos com o [`python-dotenv`](https://pypi.org/project/python-dotenv/), o equivalente em Python aos `.properties`. Mudar endereços ou portas não obriga a mexer no código.
+
+| Ficheiro | Para quê |
+|---|---|
+| `googol.env` | Partilhado, igual em todas as máquinas: endereço e porta da Gateway e da Queue, timeouts, URL inicial |
+| `barrel1.env`, `barrel2.env` | Um por barrel: id, porta, IP da máquina e ficheiro de dados próprio |
+
+Para correr em **várias máquinas**, mudar `GATEWAY_HOST` e `QUEUE_HOST` em `googol.env` para o IP da máquina onde cada um corre. Em cada `barrelN.env`, `BARREL_HOST` é o IP da máquina desse barrel. Os servidores fazem sempre bind a `0.0.0.0`.
+
+Qualquer valor pode ser substituído só para uma execução, com uma variável de ambiente com o mesmo nome:
+
+```bash
+# Linux / macOS
+GATEWAY_HOST=192.168.1.10 python barrel.py config/barrel1.env
+# Windows (PowerShell)
+$env:GATEWAY_HOST="192.168.1.10"; python barrel.py config/barrel1.env
+```
+
+### Arranque
+
+*A preencher à medida que os componentes ficam prontos (ordem de arranque e comandos). Todos os comandos correm a partir de `googol/`.*
 
 ## Documentação
 
+- [Relatório](docs/relatorio.md)
 - [Regras do projeto](CLAUDE.md) (também lidas automaticamente pelo Claude Code)
 - [Plano de trabalho e regras de git](docs/WORKFLOW.md)
 - [Notas das aulas](docs/mini_guide.md)
