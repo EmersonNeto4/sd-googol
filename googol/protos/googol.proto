@@ -150,12 +150,16 @@ message PageData {
     repeated string links = 5;   // URLs absolutos para onde a página aponta (dão os backlinks)
 }
 
-// Resumo de uma página, para a recuperação comparar barrels sem enviar as páginas inteiras.
+// Identificação de uma página guardada: URL + impressão digital do conteúdo.
+// Usada só para COMPARAR barrels na recuperação (ListPages); as páginas em
+// falta são depois pedidas inteiras com GetPages. Nunca é guardada no lugar
+// da página.
 message PageDigest {
     string url = 1;
-    // Hash do conteúdo (título, citação, palavras e links ordenados), calculado
-    // da mesma forma em todos os barrels. Hash diferente = a página foi
-    // indexada outra vez e mudou.
+    // Impressão digital (hash) do conteúdo: título, citação, palavras e links
+    // ordenados. Tem de ser calculada da mesma forma em todos os barrels.
+    // Hash igual = mesma página; hash diferente = a página foi indexada outra
+    // vez e mudou.
     string hash = 2;
 }
 
