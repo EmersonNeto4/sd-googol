@@ -65,7 +65,7 @@ O contrato tem três serviços:
 [RASCUNHO] **Failover:**
 - *Barrel falha a meio de uma pesquisa:* a Gateway recebe `grpc.RpcError` e repete o pedido noutro barrel pronto.
 - *Downloader falha a meio:* o URL fica em "em processamento" até o timer expirar e volta à fila, sendo processado por outro downloader.
-- *Gateway falha:* o cliente repete o pedido até a Gateway voltar. <!-- Completar: como os barrels voltam a registar-se. -->
+- *Gateway falha:* o cliente repete o pedido até a Gateway voltar. Cada barrel repete o `RegisterBarrel` de 5 em 5 segundos, por isso uma Gateway que reinicia volta a conhecer os barrels sozinha, sem guardar nada em disco.
 
 ## 3. Replicação e multicast fiável
 

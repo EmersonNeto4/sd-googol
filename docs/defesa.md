@@ -93,6 +93,12 @@ O **tamanho do índice** nas estatísticas é o **número de palavras** do barre
 
 | Decisão | Porquê | Alternativa rejeitada |
 |---|---|---|
+| Só as páginas vão para o ficheiro (JSON); o índice e os backlinks são reconstruídos no arranque | Um só sítio com a verdade: o índice e os backlinks derivam das páginas | Gravar as três estruturas e mantê-las coerentes no disco |
+| Gravar num ficheiro `.tmp` e depois `os.replace` | Se o barrel morrer a meio da escrita, o ficheiro antigo continua inteiro e o barrel recupera dele | Escrever por cima do ficheiro (um crash a meio deixa-o corrompido) |
+| O `StorePage` de uma página que já existe tira primeiro a versão antiga do índice | Uma página indexada outra vez pode ter mudado; sem isto ficavam no índice palavras que já não estão nela | Só acrescentar |
+| Empate no número de backlinks desempatado pelo URL (ordem alfabética) | Todos os barrels devolvem a mesma ordem, por isso a página 2 pedida a outro barrel (failover) continua a página 1 | Ordem do `set`, que pode mudar de barrel para barrel |
+| O barrel passa os termos da pesquisa para minúsculas | As palavras chegam ao índice em minúsculas | — |
+| O barrel repete o `RegisterBarrel` de 5 em 5 s (também espera pela Gateway se ela ainda não arrancou) | Sinal de vida, e uma Gateway que reiniciou volta a conhecer os barrels sozinha (checklist: "a gateway recupera de avarias internas") | Registo só no arranque: a Gateway perdia os barrels ao reiniciar |
 
 ### Perguntas prováveis na defesa
 
