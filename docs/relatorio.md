@@ -55,7 +55,7 @@ O contrato tem três serviços:
 | Serviço | Métodos | Chamado por |
 |---|---|---|
 | `Gateway` | `IndexUrl`, `Search`, `GetBacklinks`, `SubscribeStats` (stream), `RegisterBarrel`, `GetBarrels` | Cliente, barrels, downloaders |
-| `Barrel` | `StorePage`, `Search`, `GetBacklinks`, `GetStatus`, `GetSnapshot` (stream) | Downloaders, Gateway, outros barrels |
+| `Barrel` | `StorePage`, `Search`, `GetBacklinks`, `GetStatus`, `ListPages` (stream), `GetPages` (stream) | Downloaders, Gateway, outros barrels |
 | `UrlQueue` | `PutUrls`, `TakeUrl`, `AckUrl`, `FailUrl` | Gateway, downloaders |
 
 **Pesquisa:** devolve as páginas que contêm todos os termos, ordenadas pelo número de ligações recebidas, 10 por página. A página pedida vai em cada pedido (sem estado no servidor), por isso qualquer barrel responde a qualquer página.
@@ -77,7 +77,7 @@ O contrato tem três serviços:
 
 **Sem duplicados:** o `StorePage` é idempotente. Guardar a mesma página duas vezes deixa o mesmo estado, por isso repetir um envio cuja confirmação se perdeu é seguro.
 
-**Recuperação de um barrel:** ao arrancar, o barrel carrega o seu ficheiro e regista-se na Gateway com `ready=false`. A partir daí recebe as páginas novas dos downloaders, mas ainda não responde a pesquisas. Depois pede a um barrel pronto todas as páginas (`GetSnapshot`, em stream) e guarda-as com a mesma lógica do `StorePage`. No fim regista-se com `ready=true`. Registar antes de copiar garante que nenhuma página enviada durante a cópia se perde. O mesmo mecanismo serve para juntar um barrel novo aos existentes.
+**Recuperação de um barrel:** o barrel que volta não copia o estado de outro: recupera só o que perdeu. Ao arrancar, carrega o seu próprio ficheiro, com o estado do momento em que falhou, e regista-se na Gateway com `ready=false`. A partir daí recebe as páginas novas dos downloaders, mas ainda não responde a pesquisas. Depois pede a um barrel pronto a lista das suas páginas, só com o URL e um hash do conteúdo (`ListPages`), compara-a com a sua e pede apenas as que lhe faltam ou mudaram (`GetPages`). No fim regista-se com `ready=true`. Comparar listas não depende dos relógios das máquinas, e registar antes de sincronizar garante que nenhuma página enviada durante a recuperação se perde. Um barrel novo faz o mesmo e recebe todas as páginas.
 
 ## 4. Distribuição de tarefas
 

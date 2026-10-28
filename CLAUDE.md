@@ -12,10 +12,11 @@ Contexto completo: [docs/WORKFLOW.md](docs/WORKFLOW.md) (divisão e plano), [doc
 ## 1. Git
 
 - **`main`** só tem versões estáveis e só recebe merges vindos de `dev`. O ZIP de entrega sai de `main`.
-- **`dev`** é o branch de integração. Todo o trabalho entra primeiro em `dev`.
+- **`dev`** é o branch de integração e o branch principal do repositório no GitHub. Todo o trabalho entra primeiro em `dev`.
 - **Ninguém faz push direto para `main` nem para `dev`.** Tudo entra por Pull Request, incluindo documentação.
 - **Um branch por tarefa, criado a partir de `dev`:** `feat/...`, `fix/...`, `docs/...`.
 - **Os PRs vão para `dev`** (`gh pr create --base dev`). Quem revê e faz *Squash and merge* é **o outro elemento**, nunca o autor.
+- **A descrição do PR leva `Closes #N`** para cada issue que resolve. Como o `dev` é o branch principal, a issue fecha-se sozinha no merge.
 - **Mensagens de commit** no formato `componente: o que mudou`, em português (ex.: `barrel: ordenar resultados por backlinks`).
 - **Nunca fazer commit de** `.venv/`, `__pycache__/`, `*_pb2.py`, `*_pb2_grpc.py` nem dos dados dos barrels ou da queue.
 
