@@ -1,0 +1,188 @@
+syntax = "proto3";
+
+package googol;
+
+import "google/protobuf/empty.proto";
+
+// =============================================================================
+// Contrato gRPC do Googol: o que cada componente pode pedir aos outros.
+// Uma alteração a este ficheiro vai num PR próprio, com o acordo dos dois.
+//
+// Serviços (e quem os implementa):
+//   Gateway   ponto de entrada dos clientes e registo dos barrels    (Gonçalo)
+//   Barrel    réplica do índice                                      (Gonçalo: pesquisa;
+//                                                                     Emerson: multicast e recuperação)
+//   UrlQueue  fila de URLs, num processo separado                    (Emerson)
+//
+// Quem chama quem:
+//   Cliente    -> Gateway   IndexUrl, Search, GetBacklinks, SubscribeStats
+//   Gateway    -> UrlQueue  PutUrls (priority = true)
+//   Gateway    -> Barrel    Search, GetBacklinks, GetStatus
+//   Barrel     -> Gateway   RegisterBarrel, GetBarrels
+//   Barrel     -> Barrel    GetSnapshot                  (recuperação)
+//   Downloader -> UrlQueue  TakeUrl, AckUrl, FailUrl, PutUrls
+//   Downloader -> Gateway   GetBarrels
+//   Downloader -> Barrel    StorePage                    (multicast fiável: para TODOS os barrels)
+// =============================================================================
+
+
+// -----------------------------------------------------------------------------
+// Gateway: o cliente só fala com este serviço.
+// Não guarda dados do índice: escolhe um barrel pronto para cada pedido e,
+// se esse barrel falhar, repete o pedido noutro.
+// -----------------------------------------------------------------------------
+service Gateway {
+    // Pedido do utilizador para indexar um URL. Entra no INÍCIO da fila.
+    rpc IndexUrl (Url) returns (google.protobuf.Empty);
+
+    // Páginas que contêm TODOS os termos (AND), ordenadas pelo número de
+    // ligações recebidas, 10 por página.
+    rpc Search (SearchRequest) returns (SearchResponse);
+
+    // Páginas que têm uma ligação para o URL pedido.
+    rpc GetBacklinks (Url) returns (UrlList);
+
+    // Estatísticas em tempo real. O stream fica aberto e a Gateway só envia
+    // uma mensagem quando algo muda (nunca por refresh periódico).
+    // Cancelar o stream no cliente termina a subscrição.
+    rpc SubscribeStats (google.protobuf.Empty) returns (stream Stats);
+
+    // Um barrel regista-se duas vezes:
+    //   1. ao arrancar, com ready = false: passa a receber as páginas novas
+    //      dos downloaders, mas ainda não responde a pesquisas;
+    //   2. depois de copiar o estado de outro barrel, com ready = true.
+    // Registar primeiro e copiar depois garante que nenhuma página enviada
+    // durante a cópia se perde.
+    rpc RegisterBarrel (BarrelInfo) returns (google.protobuf.Empty);
+
+    // Barrels registados e se estão prontos. Usado pelos downloaders (para
+    // onde fazer o multicast) e por um barrel que volta (a quem pedir a cópia).
+    rpc GetBarrels (google.protobuf.Empty) returns (BarrelList);
+}
+
+
+// -----------------------------------------------------------------------------
+// Barrel: réplica do índice. Todos os barrels têm a mesma informação, e cada
+// um tem a sua própria persistência (nunca partilham ficheiros).
+// -----------------------------------------------------------------------------
+service Barrel {
+    // Guarda uma página inteira numa só chamada (e não uma chamada por palavra).
+    // É idempotente: receber a mesma página duas vezes deixa o mesmo estado.
+    // Por isso o downloader pode repetir o envio até ter confirmação, sem
+    // criar duplicados.
+    rpc StorePage (PageData) returns (google.protobuf.Empty);
+
+    rpc Search (SearchRequest) returns (SearchResponse);
+
+    rpc GetBacklinks (Url) returns (UrlList);
+
+    // Tamanho do índice. A Gateway usa-o nas estatísticas e também para
+    // saber se o barrel continua vivo.
+    rpc GetStatus (google.protobuf.Empty) returns (BarrelStatus);
+
+    // Todas as páginas guardadas, uma a uma. Um barrel que volta pede-as a um
+    // barrel pronto e guarda-as com a mesma lógica do StorePage. O índice
+    // invertido e os backlinks são reconstruídos a partir das páginas.
+    rpc GetSnapshot (google.protobuf.Empty) returns (stream PageData);
+}
+
+
+// -----------------------------------------------------------------------------
+// UrlQueue: duas filas, "por processar" e "em processamento" (esta com timer).
+// -----------------------------------------------------------------------------
+service UrlQueue {
+    // Acrescenta URLs. Com priority = true (pedido do cliente), entram no
+    // início da fila. A Queue ignora os URLs que já viu, exceto quando
+    // priority = true, para não indexar a mesma página vezes sem fim.
+    rpc PutUrls (PutUrlsRequest) returns (google.protobuf.Empty);
+
+    // Entrega o próximo URL a UM só downloader e passa-o para "em
+    // processamento", com timer. Se o timer expirar antes do AckUrl, o URL
+    // volta à fila. Um url vazio quer dizer que a fila está vazia: o
+    // downloader espera um pouco e volta a pedir.
+    rpc TakeUrl (google.protobuf.Empty) returns (Url);
+
+    // A página foi processada e enviada para os barrels: o URL sai de
+    // "em processamento".
+    rpc AckUrl (Url) returns (google.protobuf.Empty);
+
+    // O processamento falhou (download, multicast, ...): o URL volta logo à
+    // fila, sem esperar que o timer expire.
+    rpc FailUrl (Url) returns (google.protobuf.Empty);
+}
+
+
+// =============================================================================
+// Mensagens
+// =============================================================================
+
+message Url {
+    string url = 1;
+}
+
+message UrlList {
+    repeated string urls = 1;
+}
+
+message PutUrlsRequest {
+    repeated string urls = 1;   // vários de uma vez: todos os links de uma página
+    bool priority = 2;          // true = pedido do cliente, vai para o início da fila
+}
+
+// Tudo o que um downloader extrai de uma página.
+message PageData {
+    string url = 1;
+    string title = 2;
+    string quote = 3;            // citação: um excerto curto do texto da página
+    repeated string words = 4;   // palavras distintas, em minúsculas, já sem stopwords
+    repeated string links = 5;   // URLs absolutos para onde a página aponta (dão os backlinks)
+}
+
+message SearchRequest {
+    repeated string terms = 1;
+    int32 page = 2;              // começa em 0, que é o valor por omissão em proto3
+}
+
+message SearchResult {
+    string url = 1;
+    string title = 2;
+    string quote = 3;
+    int32 backlink_count = 4;    // número de ligações recebidas: critério de ordenação
+}
+
+message SearchResponse {
+    repeated SearchResult results = 1;   // no máximo 10
+    int32 total = 2;                     // total de resultados, para mostrar "página X de Y"
+}
+
+message BarrelInfo {
+    string id = 1;
+    string address = 2;          // host:port pelo qual os outros chegam a este barrel
+    bool ready = 3;              // false enquanto recupera o estado
+}
+
+message BarrelList {
+    repeated BarrelInfo barrels = 1;
+}
+
+message BarrelStatus {
+    string id = 1;
+    int32 index_size = 2;        // número de palavras no índice invertido
+    int32 page_count = 3;        // número de páginas guardadas
+}
+
+message TopSearch {
+    string query = 1;
+    int32 count = 2;
+}
+
+message BarrelStats {
+    string id = 1;
+    int32 index_size = 2;
+    double avg_response_tenths = 3;   // tempo médio de resposta medido na Gateway, em décimas de segundo
+}
+
+message Stats {
+    repeated TopSearch top_searches = 1;   // as 10 pesquisas mais comuns
+    repeated BarrelStats barrels = 2;      // só os barrels ativos
+}
