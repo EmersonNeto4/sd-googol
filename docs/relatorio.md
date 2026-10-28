@@ -6,7 +6,10 @@ Sistemas Distribuídos 2026/27 · LIACD, Universidade de Coimbra
 <!--
 NOTAS PARA NÓS (comentários HTML: não aparecem no documento final)
 
-- Limite: cerca de 1200 palavras no total (enunciado, 5.2). Orçamento por secção:
+- ESTE FICHEIRO É UM RASCUNHO. Vamos anotando aqui tudo o que fazemos, para não nos escaparem
+  detalhes quando redigirmos o relatório final. Aqui não se corta nada por causa do limite de palavras.
+- O relatório final é redigido a partir deste ficheiro, no fim, e tem cerca de 1200 palavras no total
+  (enunciado, 5.2). Orçamento por secção NO RELATÓRIO FINAL:
     1. Arquitetura ............ ~350   (checklist: 2 pontos)
     2. RPC e failover .......... ~300   (2 pontos)
     3. Replicação .............. ~300   (2 pontos)
@@ -20,7 +23,7 @@ NOTAS PARA NÓS (comentários HTML: não aparecem no documento final)
 
 ## 1. Arquitetura de software
 
-<!-- ~350 palavras. Componentes, quem comunica com quem, organização do código, configuração. -->
+<!-- No relatório final: ~350 palavras. Componentes, quem comunica com quem, organização do código, configuração. -->
 
 O Googol tem cinco programas, que comunicam por gRPC e podem correr em máquinas diferentes:
 
@@ -49,7 +52,7 @@ flowchart LR
 
 ## 2. Funcionamento do RPC e failover
 
-<!-- ~300 palavras. Interfaces remotas, o stream de estatísticas, e o que acontece quando cada componente falha. -->
+<!-- No relatório final: ~300 palavras. Interfaces remotas, o stream de estatísticas, e o que acontece quando cada componente falha. -->
 
 O contrato tem três serviços:
 
@@ -70,7 +73,7 @@ O contrato tem três serviços:
 
 ## 3. Replicação e multicast fiável
 
-<!-- ~300 palavras. Protocolo de envio para os barrels, garantia de que ficam iguais, recuperação. -->
+<!-- No relatório final: ~300 palavras. Protocolo de envio para os barrels, garantia de que ficam iguais, recuperação. -->
 
 [RASCUNHO] Os barrels têm de ter exatamente a mesma informação, mesmo com avarias de omissão.
 
@@ -82,7 +85,7 @@ O contrato tem três serviços:
 
 ## 4. Distribuição de tarefas
 
-<!-- ~80 palavras. -->
+<!-- No relatório final: ~80 palavras. -->
 
 Seguimos a primeira divisão proposta no enunciado (secção 5.3):
 
@@ -119,7 +122,7 @@ O contrato gRPC, os testes de falhas e este relatório foram feitos em conjunto.
 
 ## 6. Limitações conhecidas
 
-<!-- ~80 palavras. Rever no fim: tirar o que tiver sido resolvido. -->
+<!-- No relatório final: ~80 palavras. Rever no fim: tirar o que tiver sido resolvido. -->
 
 [RASCUNHO]
 
