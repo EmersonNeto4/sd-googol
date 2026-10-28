@@ -60,8 +60,8 @@ Decidido em conjunto a 27/10.
 | A **Queue é um processo separado** (`UrlQueue`) | Fica isolada: a Gateway e os downloaders só a conhecem pelo contrato. É o que está no quadro da aula | Fila dentro da Gateway ou dos barrels (o enunciado permite) |
 | **Uma chamada por página** (`StorePage` com URL, título, citação, palavras e links) | Mais barato (2 chamadas por página com 2 barrels, em vez de 1 por palavra) e atómico: o barrel tem a página toda ou não tem nada | `addToIndex(palavra, url)` como na ficha 3 |
 | `StorePage` é **idempotente** | Se uma confirmação se perder, o downloader reenvia e não fica nada duplicado. É a base do multicast fiável (enviar a todos e repetir até cada um confirmar) | Detetar duplicados com números de sequência |
-| **Recuperação por cópia integral** (`GetSnapshot`, stream de páginas): o barrel regista-se com `ready=false`, copia as páginas de um barrel pronto e regista-se outra vez com `ready=true` | Registar antes de copiar garante que as páginas enviadas durante a cópia também chegam, e todos ficam no mesmo ponto. Conta também para o extra "novo barrel sincroniza-se com os existentes" | Pedir só o que faltou (exige saber o que cada barrel tem) |
-| O índice invertido e os backlinks são **reconstruídos a partir das páginas** | Basta copiar e persistir páginas; o resto deriva delas | Copiar as três estruturas em separado |
+| **Recuperação só do que faltou** (alterado a 28/10, por indicação do professor): o barrel carrega o **seu** ficheiro (estado em t1), regista-se com `ready=false`, pede a um barrel pronto a lista de páginas (`ListPages`: URL e hash), pede só as que não tem ou que mudaram (`GetPages`) e regista-se com `ready=true` | O professor pediu que os barrels comuniquem para voltar ao mesmo estado, sem copiar o estado de outro barrel: só se transfere o intervalo t1 → t2. Comparar listas de URLs não depende dos relógios das máquinas. Registar antes de sincronizar garante que as páginas enviadas durante a recuperação também chegam. Um barrel novo faz o mesmo e recebe tudo, o que conta para o extra "novo barrel sincroniza-se com os existentes" | Cópia integral do estado de outro barrel (`GetSnapshot`, a primeira versão do contrato); pedir "tudo depois de t1" (exige relógios sincronizados entre máquinas) |
+| O índice invertido e os backlinks são **reconstruídos a partir das páginas** | Basta persistir e sincronizar páginas; o resto deriva delas | Sincronizar as três estruturas em separado |
 | **Estatísticas por stream gRPC** (`SubscribeStats`) | O enunciado proíbe o refresh, e é o equivalente gRPC do callback RMI (ficha 3, passo 11). O cliente não precisa de abrir uma porta | Polling (proibido); callback com o cliente como servidor gRPC |
 | **Paginação sem estado** (`page` no `SearchRequest`) | Qualquer barrel responde a qualquer página, por isso o failover a meio da paginação funciona | `nextPage()` com estado guardado na Gateway ou no barrel |
 | `PutUrls` aceita **vários URLs de uma vez** e uma flag `priority` | Todos os links de uma página numa só chamada; o pedido do cliente vai para o início da fila | Uma chamada por link |
@@ -80,6 +80,16 @@ Decidido em conjunto a 27/10.
 |---|---|---|
 
 ### Barrels · Gateway · Cliente (Gonçalo)
+
+**Estruturas do barrel** (indicadas pelo professor a 27/10):
+
+| Estrutura | Chave → valor | Para quê |
+|---|---|---|
+| Índice invertido | palavra → conjunto de URLs | Pesquisa (interseção dos termos) |
+| Páginas | URL → título e citação | Mostrar cada resultado |
+| Ligações recebidas | URL → conjunto de URLs que apontam para ele | Ordenar por relevância e consultar as ligações de uma página |
+
+O **tamanho do índice** nas estatísticas é o **número de palavras** do barrel (`index_size`), também por indicação do professor.
 
 | Decisão | Porquê | Alternativa rejeitada |
 |---|---|---|

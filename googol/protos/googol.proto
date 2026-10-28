@@ -19,7 +19,7 @@ import "google/protobuf/empty.proto";
 //   Gateway    -> UrlQueue  PutUrls (priority = true)
 //   Gateway    -> Barrel    Search, GetBacklinks, GetStatus
 //   Barrel     -> Gateway   RegisterBarrel, GetBarrels
-//   Barrel     -> Barrel    GetSnapshot                  (recuperação)
+//   Barrel     -> Barrel    ListPages, GetPages          (recuperação)
 //   Downloader -> UrlQueue  TakeUrl, AckUrl, FailUrl, PutUrls
 //   Downloader -> Gateway   GetBarrels
 //   Downloader -> Barrel    StorePage                    (multicast fiável: para TODOS os barrels)
@@ -50,13 +50,14 @@ service Gateway {
     // Um barrel regista-se duas vezes:
     //   1. ao arrancar, com ready = false: passa a receber as páginas novas
     //      dos downloaders, mas ainda não responde a pesquisas;
-    //   2. depois de copiar o estado de outro barrel, com ready = true.
-    // Registar primeiro e copiar depois garante que nenhuma página enviada
-    // durante a cópia se perde.
+    //   2. depois de pedir a outro barrel as páginas que lhe faltam, com ready = true.
+    // Registar primeiro e sincronizar depois garante que nenhuma página enviada
+    // durante a recuperação se perde.
     rpc RegisterBarrel (BarrelInfo) returns (google.protobuf.Empty);
 
     // Barrels registados e se estão prontos. Usado pelos downloaders (para
-    // onde fazer o multicast) e por um barrel que volta (a quem pedir a cópia).
+    // onde fazer o multicast) e por um barrel que volta (a quem pedir as
+    // páginas que lhe faltam).
     rpc GetBarrels (google.protobuf.Empty) returns (BarrelList);
 }
 
@@ -80,10 +81,21 @@ service Barrel {
     // saber se o barrel continua vivo.
     rpc GetStatus (google.protobuf.Empty) returns (BarrelStatus);
 
-    // Todas as páginas guardadas, uma a uma. Um barrel que volta pede-as a um
-    // barrel pronto e guarda-as com a mesma lógica do StorePage. O índice
-    // invertido e os backlinks são reconstruídos a partir das páginas.
-    rpc GetSnapshot (google.protobuf.Empty) returns (stream PageData);
+    // Recuperação de um barrel que volta (ou de um barrel novo). O barrel
+    // carrega o SEU ficheiro, que tem o estado de quando morreu (t1), e pede
+    // a um barrel pronto só o que perdeu entre t1 e t2 (o regresso):
+    //   1. ListPages: a lista das páginas do outro barrel, só URL e hash;
+    //   2. compara-a com as suas páginas;
+    //   3. GetPages: pede só as que não tem ou cujo hash é diferente, e
+    //      guarda-as com a mesma lógica do StorePage.
+    // Comparar listas evita depender dos relógios de máquinas diferentes.
+    // Um barrel novo, sem ficheiro, faz o mesmo e recebe todas as páginas.
+
+    // Lista de todas as páginas guardadas: só o URL e o hash de cada uma.
+    rpc ListPages (google.protobuf.Empty) returns (stream PageDigest);
+
+    // As páginas pedidas, inteiras, uma a uma.
+    rpc GetPages (UrlList) returns (stream PageData);
 }
 
 
@@ -136,6 +148,19 @@ message PageData {
     string quote = 3;            // citação: um excerto curto do texto da página
     repeated string words = 4;   // palavras distintas, em minúsculas, já sem stopwords
     repeated string links = 5;   // URLs absolutos para onde a página aponta (dão os backlinks)
+}
+
+// Identificação de uma página guardada: URL + impressão digital do conteúdo.
+// Usada só para COMPARAR barrels na recuperação (ListPages); as páginas em
+// falta são depois pedidas inteiras com GetPages. Nunca é guardada no lugar
+// da página.
+message PageDigest {
+    string url = 1;
+    // Impressão digital (hash) do conteúdo: título, citação, palavras e links
+    // ordenados. Tem de ser calculada da mesma forma em todos os barrels.
+    // Hash igual = mesma página; hash diferente = a página foi indexada outra
+    // vez e mudou.
+    string hash = 2;
 }
 
 message SearchRequest {
