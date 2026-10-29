@@ -24,6 +24,10 @@ Contexto completo: [docs/WORKFLOW.md](docs/WORKFLOW.md) (divisão e plano), [doc
 - **Nunca fazer commit, push, merge ou abrir PR sem a aprovação explícita do utilizador.** Antes de um commit, mostra o que vai entrar.
 - Pode correr sem perguntar os comandos para manter o repositório atualizado: `fetch`, `pull`, `switch`, `rebase dev` no branch de trabalho e apagar branches locais que já foram integrados.
 - Nunca usar `push --force` em `main` ou em `dev`, nem reescrever o histórico desses branches.
+- **Uma funcionalidade nova faz-se passo a passo, com o utilizador.** Nunca escrever a funcionalidade inteira de uma vez:
+  1. Primeiro mostrar o plano, dividido em passos pequenos (o quê e a mensagem de commit de cada um), sem código, e esperar pela aprovação.
+  2. Fazer um passo de cada vez: explicar o que vai ser feito, fazê-lo, mostrar o resultado e as decisões tomadas.
+  3. Cada passo concluído tem o seu commit, com a aprovação do utilizador, antes de avançar para o seguinte.
 
 ## 2. O contrato gRPC
 
