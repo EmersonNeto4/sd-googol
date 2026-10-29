@@ -103,20 +103,20 @@ O contrato gRPC, os testes de falhas e este relatório foram feitos em conjunto.
 |---|---|---|---|---|
 | T1 | Indexar URL do utilizador | Cliente indexa um URL e pesquisa uma palavra dessa página | A página aparece nos resultados | — |
 | T2 | Indexação iterativa | Indexar um URL e esperar | As páginas ligadas a partir dele também aparecem | — |
-| T3 | Pesquisa com vários termos | Pesquisar dois termos | Só páginas com os dois termos | — |
-| T4 | Ordenação por relevância | Comparar o número de ligações dos resultados | Ordem decrescente de ligações recebidas | — |
-| T5 | Ligações para uma página | Pedir as ligações de um resultado | Lista das páginas que apontam para ele | — |
-| T6 | Paginação | Pesquisa com mais de 10 resultados | 10 por página, e a seguinte continua | — |
-| T7 | Estatísticas em tempo real | Cliente A nas estatísticas, cliente B pesquisa | A atualiza sem refresh | — |
+| T3 | Pesquisa com vários termos | Pesquisar dois termos | Só páginas com os dois termos | Pass (29/10) |
+| T4 | Ordenação por relevância | Comparar o número de ligações dos resultados | Ordem decrescente de ligações recebidas | Pass (29/10) |
+| T5 | Ligações para uma página | Pedir as ligações de um resultado | Lista das páginas que apontam para ele | Pass (29/10) |
+| T6 | Paginação | Pesquisa com mais de 10 resultados | 10 por página, e a seguinte continua | Pass (29/10) |
+| T7 | Estatísticas em tempo real | Cliente A nas estatísticas, cliente B pesquisa | A atualiza sem refresh | Pass (29/10) |
 | T8 | Barrels idênticos | Indexar com 2 barrels e comparar `GetStatus` | Mesmo número de páginas e de palavras | — |
-| T9 | Serviço com um só barrel | Desligar um barrel e pesquisar | A pesquisa continua a funcionar | — |
-| T10 | Barrel falha a meio de uma pesquisa | Desligar o barrel escolhido durante o pedido | A Gateway responde a partir do outro | — |
+| T9 | Serviço com um só barrel | Desligar um barrel e pesquisar | A pesquisa continua a funcionar | Pass (29/10) |
+| T10 | Barrel falha a meio de uma pesquisa | Desligar o barrel escolhido durante o pedido | A Gateway responde a partir do outro | Pass (29/10) |
 | T11 | Recuperação de um barrel | Desligar um barrel, indexar mais páginas, voltar a ligá-lo | Fica com o mesmo estado que o outro | — |
-| T12 | Balanceamento de carga | Várias pesquisas seguidas | São distribuídas pelos barrels | — |
+| T12 | Balanceamento de carga | Várias pesquisas seguidas | São distribuídas pelos barrels | Pass (29/10) |
 | T13 | Downloaders em paralelo | 2 downloaders ao mesmo tempo | Processam URLs diferentes | — |
 | T14 | Cada URL num só downloader | Registos dos 2 downloaders | Nenhum URL processado duas vezes | — |
 | T15 | Downloader falha a meio | Desligar um downloader durante uma página | O URL volta à fila e outro processa-o | — |
-| T16 | Gateway falha | Reiniciar a Gateway com um cliente ligado | O cliente faz retry e continua | — |
+| T16 | Gateway falha | Reiniciar a Gateway com um cliente ligado | O cliente faz retry e continua | Pass (29/10) |
 | T17 | Várias máquinas | Configuração da defesa em 2 máquinas | Tudo funciona entre máquinas | — |
 | T18 | Estado limpo | Apagar os dados e arrancar | Barrels e fila começam vazios | — |
 | T19 | Testes unitários da Queue | `python -m pytest tests/test_queue.py`: 41 testes (prioridade, URLs já vistos, timers, `AckUrl`/`FailUrl`, limite de tentativas, 8 downloaders em paralelo com 300 URLs) | Todos passam; nenhum URL entregue duas vezes | Pass (29/10) |

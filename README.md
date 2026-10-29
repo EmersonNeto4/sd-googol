@@ -104,7 +104,7 @@ Todos os comandos correm a partir de `googol/`, cada um num terminal (ou noutra 
    ```
 
 4. *Downloaders: por fazer.*
-5. *Cliente: por fazer.*
+5. **Cliente:** `python client.py`. Pode haver vários, em qualquer máquina: só precisam de `GATEWAY_HOST` e `GATEWAY_PORT` no `googol.env`. O menu tem 4 opções: indexar um URL, pesquisar (10 resultados por página: `s` seguinte, `a` anterior, o número de um resultado mostra as páginas que apontam para ele), estatísticas em tempo real (Enter para voltar) e sair. Se a Gateway não responder, o cliente tenta outra vez durante cerca de 20 s.
 
 Para começar com o estado limpo, apagar a pasta `googol/data/`.
 
@@ -117,12 +117,6 @@ python -m pytest tests
 ```
 
 Os testes não precisam de nenhum componente a correr. Mais detalhes em [tests/README.md](tests/README.md).
-
-Gateway (uma só, de preferência a primeira a arrancar; os barrels esperam por ela):
-
-```bash
-python gateway.py
-```
 
 ## Documentação
 
