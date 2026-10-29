@@ -72,7 +72,7 @@ Decidido em conjunto a 27/10.
 - Quem normaliza os termos da pesquisa (minúsculas, sem stopwords): a Gateway ou o barrel?
 - Limite de tentativas no `FailUrl` (um URL que falha sempre não pode voltar à fila para sempre).
 - O top 10 das pesquisas perde-se se a Gateway reiniciar. Persistir?
-- **Se a Gateway reiniciar, perde o registo dos barrels.** Proposta: cada barrel repete o `RegisterBarrel` de X em X segundos (serve também de heartbeat, e a Gateway deixa de usar um barrel que deixou de se registar). Sem isto falha o item da checklist "A gateway recupera de quaisquer avarias internas" (5 pontos).
+- ~~**Se a Gateway reiniciar, perde o registo dos barrels.**~~ Resolvido: cada barrel repete o `RegisterBarrel` de 5 em 5 s, e a Gateway tira da lista os barrels que deixam de responder ao `GetStatus`.
 - **Em que ponta da fila volta um URL** cujo timer expirou ou que recebeu `FailUrl`. Proposta: os pedidos do cliente voltam ao início e os links encontrados pelos downloaders voltam ao fim, com o limite de tentativas acima.
 - **O que faz o downloader quando um barrel não responde.** Se usar `FailUrl`, um barrel em baixo bloqueia a indexação toda, porque nenhuma página chega a todos. Proposta: entregar a todos os barrels que a Gateway tem como ativos e deixar o barrel em baixo recuperar a página quando voltar (`ListPages` / `GetPages`).
 
@@ -102,6 +102,17 @@ O **tamanho do índice** nas estatísticas é o **número de palavras** do barre
 | O barrel passa os termos da pesquisa para minúsculas | As palavras chegam ao índice em minúsculas | — |
 | O barrel repete o `RegisterBarrel` de 5 em 5 s (também espera pela Gateway se ela ainda não arrancou) | Sinal de vida, e uma Gateway que reiniciou volta a conhecer os barrels sozinha (checklist: "a gateway recupera de avarias internas") | Registo só no arranque: a Gateway perdia os barrels ao reiniciar |
 
+**Gateway:**
+
+| Decisão | Porquê | Alternativa rejeitada |
+|---|---|---|
+| Barrel escolhido à vez (round-robin), por ordem de id; se falhar, tenta o seguinte | Simples, espalha a carga por todos os barrels (checklist: balanceamento) e o mesmo ciclo faz o failover | Aleatório; escolher pelo tempo médio de resposta |
+| Uma thread pede o `GetStatus` a cada barrel de 2 em 2 s; quem não responde sai da lista | Atualiza o tamanho do índice nas estatísticas e tira os barrels mortos da lista que os downloaders recebem. Como os barrels repetem o registo, um barrel que volte entra de novo sozinho | Esperar que uma pesquisa falhe para descobrir que o barrel morreu |
+| `SubscribeStats` compara as estatísticas com as últimas enviadas e só envia se forem diferentes; um `threading.Condition` acorda os streams quando há uma pesquisa, um registo ou uma mudança no tamanho do índice | O cliente só recebe mensagens quando algo muda (o enunciado proíbe o refresh). O `wait(timeout=1)` serve só para ver se o cliente cancelou | Enviar de X em X segundos (seria refresh) |
+| Só a página 0 de uma pesquisa conta para o top 10 | Ver a página 2 não é uma pesquisa nova | Contar todos os pedidos |
+| `max_workers=20` no servidor | Cada cliente subscrito ocupa uma thread enquanto o stream está aberto. É o mesmo problema do `takeNext` bloqueante da ficha 3 | Ficar com 10 |
+| Se a fila ou nenhum barrel responderem, a Gateway devolve `UNAVAILABLE` e o cliente repete | O pedido não se perde e a Gateway não fica presa | A Gateway repetir sozinha (o cliente ficava à espera sem saber de nada) |
+
 ---
 
 ## Perguntas e respostas para a defesa
@@ -118,13 +129,13 @@ A defesa é individual: cada um tem de saber responder a **todas**, não só às
 ### Gateway e RPC
 
 - **O que é o `.proto` e o que se gera a partir dele?** É o contrato entre os componentes: os serviços, os métodos e as mensagens. O `grpc_tools.protoc` gera o `googol_pb2.py` (as classes das mensagens) e o `googol_pb2_grpc.py` (a classe base `...Servicer`, que o servidor implementa, e o `...Stub`, que o cliente usa para chamar os métodos remotos como se fossem locais). O código gerado não vai para o repositório: cada um gera-o.
-- **Como é que a Gateway escolhe o barrel?** Entre os que estão registados com `ready=true`, à vez (*round-robin*), para distribuir a carga *(a confirmar na implementação)*. Um barrel com `ready=false` ainda está a recuperar e daria resultados incompletos.
+- **Como é que a Gateway escolhe o barrel?** Entre os que estão registados com `ready=true`, à vez (*round-robin*) por ordem de id, para distribuir a carga. Cada pesquisa começa no barrel seguinte, e se esse falhar tenta o próximo. Um barrel com `ready=false` ainda está a recuperar e daria resultados incompletos.
 - **E se o barrel falhar a meio de uma pesquisa?** A chamada termina com `grpc.RpcError` (`UNAVAILABLE`, ou `DEADLINE_EXCEEDED`, porque cada chamada tem timeout). A Gateway repete o pedido noutro barrel pronto, e o cliente não chega a ver o erro. Só recebe um erro se todos falharem.
-- **Como é que a Gateway sabe que um barrel morreu?** Quando uma chamada a esse barrel falha, e pelo `GetStatus`, que também dá o tamanho do índice para as estatísticas. *(Em aberto: `RegisterBarrel` periódico como heartbeat.)*
+- **Como é que a Gateway sabe que um barrel morreu?** Uma thread da Gateway pede o `GetStatus` a cada barrel de 2 em 2 s (o mesmo pedido dá o tamanho do índice para as estatísticas), e quem não responde sai da lista. Como os barrels repetem o `RegisterBarrel` de 5 em 5 s, um barrel que volte entra de novo sozinho.
 - **Porque é que a paginação não tem estado?** A página pedida vai em cada `SearchRequest`. Assim qualquer barrel responde a qualquer página, e o failover funciona a meio da paginação: se o barrel que deu a página 1 morrer, outro dá a página 2.
 - **Porque é que as estatísticas são por stream e não por refresh?** O enunciado proíbe o refresh periódico. O `SubscribeStats` é um *server streaming RPC*: o cliente chama-o uma vez, a ligação fica aberta, e a Gateway só envia uma mensagem quando algo muda. É o equivalente gRPC de um callback RMI, com a vantagem de o cliente não ter de ser servidor nem abrir uma porta. Cancelar o stream termina a subscrição.
 - **Porque é que o top 10 é calculado na Gateway?** É o único sítio por onde passam todas as pesquisas. Limitação: está só em memória e perde-se se a Gateway reiniciar *(em aberto)*.
-- **O que acontece se a Gateway falhar?** O cliente repete o pedido até ela voltar. O índice não se perde, porque está nos barrels. A Gateway nova tem de voltar a conhecer os barrels *(em aberto: `RegisterBarrel` periódico)*.
+- **O que acontece se a Gateway falhar?** O cliente repete o pedido até ela voltar. O índice não se perde, porque está nos barrels. Os barrels repetem o `RegisterBarrel` de 5 em 5 s, por isso uma Gateway reiniciada volta a conhecê-los sozinha.
 
 ### Queue e Downloaders
 

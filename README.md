@@ -103,6 +103,12 @@ Para começar com o estado limpo, apagar a pasta `googol/data/`.
 
 *A preencher à medida que os componentes ficam prontos (ordem de arranque e comandos). Todos os comandos correm a partir de `googol/`.*
 
+Gateway (uma só, de preferência a primeira a arrancar; os barrels esperam por ela):
+
+```bash
+python gateway.py
+```
+
 ## Documentação
 
 - [Relatório](docs/relatorio.md)
