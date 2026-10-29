@@ -5,6 +5,7 @@ são rápidos e não dependem de portas livres. O último teste de cada grupo us
 servidor gRPC verdadeiro, para confirmar que o serviço funciona pela rede.
 """
 import threading
+import time
 from concurrent import futures
 
 import grpc
@@ -21,6 +22,11 @@ SEED = "https://www.uc.pt/"
 def put(queue, urls, priority=False):
     """Chama o PutUrls como faria um cliente gRPC."""
     queue.PutUrls(googol_pb2.PutUrlsRequest(urls=urls, priority=priority), None)
+
+
+def take(queue):
+    """Chama o TakeUrl como faria um downloader e devolve o URL ("" = fila vazia)."""
+    return queue.TakeUrl(empty_pb2.Empty(), None).url
 
 
 @pytest.fixture
@@ -146,3 +152,82 @@ def test_putUrls_pela_rede(grpc_queue):
     stub.PutUrls(googol_pb2.PutUrlsRequest(urls=["https://a.pt/"]), timeout=3)
     stub.PutUrls(googol_pb2.PutUrlsRequest(urls=["https://p.pt/"], priority=True), timeout=3)
     assert list(servicer.pending) == ["https://p.pt/", "https://a.pt/"]
+
+
+# --------------------------------------------------------------------------
+# Passo 3: fila "em processamento", TakeUrl e timers
+# --------------------------------------------------------------------------
+
+def test_take_entrega_pela_ordem_da_fila(queue):
+    put(queue, ["https://a.pt/", "https://b.pt/"])
+    put(queue, ["https://p.pt/"], priority=True)
+    assert [take(queue), take(queue), take(queue)] == ["https://p.pt/", "https://a.pt/", "https://b.pt/"]
+
+
+def test_take_com_a_fila_vazia_devolve_url_vazio(queue):
+    assert take(queue) == ""
+
+
+def test_take_passa_o_url_para_em_processamento(queue):
+    put(queue, ["https://a.pt/"])
+    take(queue)
+    assert list(queue.pending) == []
+    assert list(queue.in_progress) == ["https://a.pt/"]
+
+
+def test_timer_expirado_volta_a_fila():
+    queue = UrlQueueServicer(timeout=0.1)
+    put(queue, ["https://a.pt/"])
+    assert take(queue) == "https://a.pt/"
+    time.sleep(0.2)
+    assert take(queue) == "https://a.pt/"  # expirou e foi entregue outra vez
+
+
+def test_timer_por_expirar_nao_volta():
+    queue = UrlQueueServicer(timeout=30)
+    put(queue, ["https://a.pt/"])
+    take(queue)
+    assert take(queue) == ""
+
+
+def test_url_expirado_vai_para_o_fim_da_fila():
+    queue = UrlQueueServicer(timeout=0.1)
+    put(queue, ["https://a.pt/"])
+    take(queue)
+    put(queue, ["https://b.pt/"])
+    time.sleep(0.2)
+    assert [take(queue), take(queue)] == ["https://b.pt/", "https://a.pt/"]
+
+
+def test_url_em_processamento_nao_entra_outra_vez_nem_com_prioridade(queue):
+    put(queue, ["https://a.pt/"])
+    take(queue)
+    put(queue, ["https://a.pt/"], priority=True)
+    assert list(queue.pending) == []
+
+
+def test_takeUrl_em_paralelo_nunca_entrega_o_mesmo_url_duas_vezes(queue):
+    """8 downloaders a pedir URLs ao mesmo tempo: cada URL é entregue a um só."""
+    urls = [f"https://site{i}.pt/" for i in range(300)]
+    put(queue, urls)
+    delivered, lock = [], threading.Lock()
+
+    def downloader():
+        while url := take(queue):
+            with lock:
+                delivered.append(url)
+
+    threads = [threading.Thread(target=downloader) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(delivered) == sorted(urls)  # todos entregues, nenhum repetido
+
+
+def test_takeUrl_pela_rede(grpc_queue):
+    servicer, stub = grpc_queue
+    stub.PutUrls(googol_pb2.PutUrlsRequest(urls=["https://a.pt/"]), timeout=3)
+    assert stub.TakeUrl(empty_pb2.Empty(), timeout=3).url == "https://a.pt/"
+    assert stub.TakeUrl(empty_pb2.Empty(), timeout=3).url == ""
+    assert list(servicer.in_progress) == ["https://a.pt/"]

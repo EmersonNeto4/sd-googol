@@ -18,6 +18,7 @@ Arranque, a partir de ``googol/``::
 import logging
 import sys
 import threading
+import time
 from collections import deque
 from concurrent import futures
 from urllib.parse import urldefrag
@@ -64,6 +65,7 @@ class UrlQueueServicer(googol_pb2_grpc.UrlQueueServicer):
         """
         self.timeout = timeout
         self.pending = deque()   # por processar, por ordem
+        self.in_progress = {}    # url -> instante (time.monotonic) em que o timer expira
         self.seen = set()        # todos os URLs que já entraram na fila
         self.lock = threading.Lock()
         if seed:
@@ -82,6 +84,8 @@ class UrlQueueServicer(googol_pb2_grpc.UrlQueueServicer):
         utilizador), o URL entra sempre e vai para o início da fila, mesmo que
         já tenha sido indexado: o utilizador pode querer atualizá-lo. Se já
         estava na fila, passa para o início em vez de ficar repetido.
+        Um URL em processamento é sempre ignorado, mesmo com prioridade, para
+        que nunca esteja com dois downloaders ao mesmo tempo.
 
         A prioridade vale para o pedido inteiro (um só ``priority`` no
         ``PutUrlsRequest``): os URLs de uma chamada são todos prioritários
@@ -90,7 +94,7 @@ class UrlQueueServicer(googol_pb2_grpc.UrlQueueServicer):
         added = []
         for raw in urls:
             url = normalize(raw)
-            if url is None or url in added:
+            if url is None or url in self.in_progress or url in added:
                 continue
             if priority:
                 if url in self.pending:
@@ -105,9 +109,24 @@ class UrlQueueServicer(googol_pb2_grpc.UrlQueueServicer):
             self.pending.extend(added)
         return len(added)
 
+    def _requeue_expired(self):
+        """Devolve ao FIM da fila os URLs cujo timer expirou.
+
+        É chamada no início de cada ``TakeUrl``: só é preciso reaproveitar um URL
+        quando há um downloader a pedir trabalho, por isso não é necessária uma
+        thread só para os timers. Vai para o fim, e não para o início, para que
+        um URL que expira sempre não fique à frente dos outros.
+        """
+        now = time.monotonic()
+        expired = [url for url, deadline in self.in_progress.items() if deadline <= now]
+        for url in expired:
+            log.warning("timer expirou, volta à fila: %s", url)
+            del self.in_progress[url]
+            self.pending.append(url)
+
     def _sizes(self):
-        """Texto curto com o tamanho da fila, para os logs."""
-        return f"por processar: {len(self.pending)}"
+        """Texto curto com o tamanho das duas filas, para os logs."""
+        return f"por processar: {len(self.pending)}, em processamento: {len(self.in_progress)}"
 
     # ------------------------------------------------------------------
     # Métodos RPC
@@ -129,11 +148,23 @@ class UrlQueueServicer(googol_pb2_grpc.UrlQueueServicer):
         return empty_pb2.Empty()
 
     def TakeUrl(self, request, context):
-        """Entrega o próximo URL a um downloader. Por implementar (passo 3).
+        """Entrega o próximo URL a um só downloader e arranca o seu timer.
 
-        Por agora responde sempre como se a fila estivesse vazia.
+        Tirar de "por processar" e pôr em "em processamento" acontece dentro do
+        mesmo lock, por isso dois downloaders nunca recebem o mesmo URL.
+        Não bloqueia: com a fila vazia devolve logo um ``url`` vazio, e o
+        downloader volta a pedir mais tarde.
         """
-        return googol_pb2.Url(url="")
+        with self.lock:
+            self._requeue_expired()
+            if not self.pending:
+                return googol_pb2.Url(url="")
+            url = self.pending.popleft()
+            # monotonic: não salta para trás nem para a frente se o relógio do sistema mudar
+            self.in_progress[url] = time.monotonic() + self.timeout
+            sizes = self._sizes()
+        log.info("entregue: %s (%s)", url, sizes)
+        return googol_pb2.Url(url=url)
 
     def AckUrl(self, request, context):
         """Marca um URL como processado. Por implementar (passo 4)."""
