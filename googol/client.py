@@ -7,6 +7,7 @@ Arranque, a partir de ``googol/``::
 
     python client.py
 """
+import math
 import time
 
 import grpc
@@ -20,6 +21,8 @@ RPC_TIMEOUT = 5
 # Tentativas antes de desistir, e segundos entre elas: cerca de 20 s, o tempo de a Gateway reiniciar
 RETRIES = 10
 RETRY_WAIT = 2
+# Os barrels devolvem os resultados 10 a 10
+RESULTS_PER_PAGE = 10
 
 MENU = """
 --- Googol ---
@@ -57,6 +60,52 @@ def index_url(gateway):
         print(f"URL enviado para indexar: {url}")
 
 
+def show_results(response, page, pages):
+    """Mostra uma página de resultados: título, URL, citação e ligações recebidas."""
+    print(f"\n{response.total} resultados, página {page + 1} de {pages}")
+    for number, result in enumerate(response.results, start=1):
+        print(f"\n{number}. {result.title or '(sem título)'}")
+        print(f"   {result.url}")
+        print(f"   {result.quote}")
+        print(f"   {result.backlink_count} ligações recebidas")
+
+
+def choose_page(page, pages):
+    """Pergunta para onde ir. Devolve a nova página, ou ``None`` para voltar ao menu.
+
+    Repete a pergunta até a opção ser válida, sem voltar a pedir a mesma
+    página à Gateway.
+    """
+    while True:
+        option = input("\n[s] seguinte  [a] anterior  [Enter] voltar ao menu: ").strip().lower()
+        if option == "":
+            return None
+        if option == "s" and page + 1 < pages:
+            return page + 1
+        if option == "a" and page > 0:
+            return page - 1
+        print("Opção inválida")
+
+
+def search(gateway):
+    """Pede os termos da pesquisa e mostra os resultados 10 a 10."""
+    terms = input("Pesquisa: ").split()
+    if not terms:
+        return
+    page = 0
+    while page is not None:
+        # Cada página é um pedido novo: a Gateway e os barrels não guardam em que página estamos
+        response = call(gateway.Search, googol_pb2.SearchRequest(terms=terms, page=page))
+        if response is None:
+            return
+        if response.total == 0:
+            print("Nenhuma página contém todos os termos.")
+            return
+        pages = math.ceil(response.total / RESULTS_PER_PAGE)
+        show_results(response, page, pages)
+        page = choose_page(page, pages)
+
+
 def run():
     """Liga-se à Gateway e mostra o menu até o utilizador sair."""
     cfg = config.load_config()
@@ -70,7 +119,7 @@ def run():
             if option == "1":
                 index_url(gateway)
             elif option == "2":
-                print("(por fazer)")
+                search(gateway)
             elif option == "3":
                 print("(por fazer)")
             elif option == "0":
