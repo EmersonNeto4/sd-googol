@@ -65,5 +65,6 @@ Contexto completo: [docs/WORKFLOW.md](docs/WORKFLOW.md) (divisão e plano), [doc
 
 ## 6. Documentação
 
-- **[docs/relatorio.md](docs/relatorio.md) é o relatório de entrega.** Segue a estrutura da checklist e respeita o orçamento de palavras de cada secção. Quando um componente fica pronto, a secção dele é atualizada no mesmo PR, e cada teste feito entra na tabela de testes.
+- **[docs/relatorio.md](docs/relatorio.md) é o rascunho do relatório, não o texto de entrega.** Vamos anotando lá tudo o que fazemos, para não nos escaparem detalhes quando redigirmos o relatório final. Segue a estrutura da checklist, mas **não se corta nada por causa do limite de palavras**: as cerca de 1200 palavras aplicam-se só ao relatório final, redigido a partir deste ficheiro no fim. Quando um componente fica pronto, a secção dele é atualizada no mesmo PR, e cada teste feito entra na tabela de testes.
 - **[docs/defesa.md](docs/defesa.md) é o registo interno das decisões** (o quê, porquê, alternativa rejeitada) e a preparação da defesa. Não vai para o ZIP como relatório: é a fonte de onde o relatório resume.
+- **O `defesa.md` tem as perguntas e respostas para a defesa**, por componente. Quem muda uma decisão atualiza no mesmo PR as respostas que dependem dela.

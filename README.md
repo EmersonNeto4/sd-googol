@@ -16,7 +16,7 @@ Implementação em **Python + gRPC**.
 │       └── robot.py
 ├── googol/            # Código do projeto (Gateway, Barrels, Downloaders, Queue, Cliente)
 ├── docs/
-│   ├── relatorio.md       # Relatório de entrega (≤1200 palavras)
+│   ├── relatorio.md       # Rascunho do relatório: notas para redigir o relatório final
 │   ├── defesa.md          # Registo das decisões técnicas e preparação da defesa
 │   ├── WORKFLOW.md        # Divisão de tarefas, plano até à entrega e regras de git
 │   ├── mini_guide.md      # Notas das aulas sobre a arquitetura
