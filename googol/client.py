@@ -8,9 +8,11 @@ Arranque, a partir de ``googol/``::
     python client.py
 """
 import math
+import threading
 import time
 
 import grpc
+from google.protobuf import empty_pb2
 
 import config
 import googol_pb2
@@ -126,6 +128,63 @@ def search(gateway):
         page = choose_page(gateway, response, page, pages)
 
 
+def show_stats(stats):
+    """Mostra uma atualização das estatísticas."""
+    print("\n=== Estatísticas ===")
+    print("Top 10 das pesquisas:")
+    if not stats.top_searches:
+        print("   (ainda não há pesquisas)")
+    for position, top in enumerate(stats.top_searches, start=1):
+        print(f"   {position}. {top.query} ({top.count} vezes)")
+    print("Barrels ativos:")
+    if not stats.barrels:
+        print("   (nenhum)")
+    for barrel in stats.barrels:
+        print(f"   Barrel {barrel.id}: {barrel.index_size} palavras no índice, "
+              f"tempo médio de resposta {barrel.avg_response_tenths:.2f} décimas de segundo")
+    print("(Enter para voltar ao menu)")
+
+
+def receive_stats(gateway, stop, current):
+    """Thread que recebe o stream de estatísticas e mostra cada mensagem que chega.
+
+    O ``for`` fica parado até a Gateway enviar uma mensagem nova: o cliente
+    nunca volta a pedir (não há refresh). Se a ligação cair (por exemplo, a
+    Gateway reiniciou), volta a subscrever. ``current`` guarda o stream atual,
+    para o ciclo principal o poder cancelar.
+    """
+    while not stop.is_set():
+        current["stream"] = gateway.SubscribeStats(empty_pb2.Empty())
+        try:
+            for stats in current["stream"]:
+                show_stats(stats)
+        except grpc.RpcError as e:
+            if stop.is_set():
+                # Fomos nós que cancelámos: o utilizador carregou em Enter
+                return
+            print(f"Ligação às estatísticas perdida ({e.code().name}): a voltar a ligar...")
+            time.sleep(RETRY_WAIT)
+
+
+def watch_stats(gateway):
+    """Subscreve as estatísticas e mostra-as até o utilizador carregar em Enter.
+
+    O ``input()`` bloqueia o programa à espera do Enter, por isso as mensagens
+    do stream são recebidas noutra thread, ao mesmo tempo.
+    """
+    stop = threading.Event()
+    current = {}
+    threading.Thread(target=receive_stats, args=(gateway, stop, current), daemon=True).start()
+    try:
+        input()
+    finally:
+        # Mesmo com Ctrl+C: avisar a thread e cancelar o stream, o que termina a subscrição na Gateway
+        stop.set()
+        if "stream" in current:
+            current["stream"].cancel()
+    print("Subscrição das estatísticas cancelada")
+
+
 def run():
     """Liga-se à Gateway e mostra o menu até o utilizador sair."""
     cfg = config.load_config()
@@ -141,7 +200,7 @@ def run():
             elif option == "2":
                 search(gateway)
             elif option == "3":
-                print("(por fazer)")
+                watch_stats(gateway)
             elif option == "0":
                 break
             else:
