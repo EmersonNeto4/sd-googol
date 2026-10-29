@@ -10,7 +10,11 @@ Arranque, a partir de ``googol/``::
 import grpc
 
 import config
+import googol_pb2
 import googol_pb2_grpc
+
+# Segundos até desistir de um pedido à Gateway (sem isto, uma Gateway presa prendia o cliente)
+RPC_TIMEOUT = 5
 
 MENU = """
 --- Googol ---
@@ -18,6 +22,17 @@ MENU = """
 2. Pesquisar
 3. Estatísticas em tempo real
 0. Sair"""
+
+
+def index_url(gateway):
+    """Pede um URL e envia-o à Gateway, que o põe no início da fila."""
+    url = input("URL: ").strip()
+    # Como na ficha 3: só aceitamos endereços web
+    if not (url.startswith("http://") or url.startswith("https://")):
+        print("O URL tem de começar por http:// ou https://")
+        return
+    gateway.IndexUrl(googol_pb2.Url(url=url), timeout=RPC_TIMEOUT)
+    print(f"URL enviado para indexar: {url}")
 
 
 def run():
@@ -31,7 +46,7 @@ def run():
             print(MENU)
             option = input("Opção: ").strip()
             if option == "1":
-                print("(por fazer)")
+                index_url(gateway)
             elif option == "2":
                 print("(por fazer)")
             elif option == "3":
