@@ -70,16 +70,36 @@ def show_results(response, page, pages):
         print(f"   {result.backlink_count} ligações recebidas")
 
 
-def choose_page(page, pages):
+def show_backlinks(gateway, url):
+    """Mostra as páginas que têm uma ligação para o URL dado."""
+    response = call(gateway.GetBacklinks, googol_pb2.Url(url=url))
+    if response is None:
+        return
+    if not response.urls:
+        print(f"Nenhuma página conhecida aponta para {url}")
+        return
+    print(f"\n{len(response.urls)} páginas apontam para {url}:")
+    for link in response.urls:
+        print(f"   {link}")
+
+
+def choose_page(gateway, response, page, pages):
     """Pergunta para onde ir. Devolve a nova página, ou ``None`` para voltar ao menu.
 
+    Um número mostra as ligações para esse resultado e volta a perguntar.
     Repete a pergunta até a opção ser válida, sem voltar a pedir a mesma
     página à Gateway.
     """
+    count = len(response.results)
     while True:
-        option = input("\n[s] seguinte  [a] anterior  [Enter] voltar ao menu: ").strip().lower()
+        option = input(f"\n[s] seguinte  [a] anterior  [1-{count}] ligações para esse resultado"
+                       "  [Enter] voltar ao menu: ").strip().lower()
         if option == "":
             return None
+        # isdigit() garante que o int() não falha com texto como "abc"
+        if option.isdigit() and 1 <= int(option) <= count:
+            show_backlinks(gateway, response.results[int(option) - 1].url)
+            continue
         if option == "s" and page + 1 < pages:
             return page + 1
         if option == "a" and page > 0:
@@ -103,7 +123,7 @@ def search(gateway):
             return
         pages = math.ceil(response.total / RESULTS_PER_PAGE)
         show_results(response, page, pages)
-        page = choose_page(page, pages)
+        page = choose_page(gateway, response, page, pages)
 
 
 def run():
