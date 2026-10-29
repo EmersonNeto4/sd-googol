@@ -92,16 +92,31 @@ $env:GATEWAY_HOST="192.168.1.10"; python barrel.py config/barrel1.env
 
 ### Arranque
 
-Barrel (um por terminal ou máquina, cada um com o seu ficheiro de configuração):
+Todos os comandos correm a partir de `googol/`, cada um num terminal (ou noutra máquina). Os componentes ainda por fazer estão marcados.
 
-```bash
-python barrel.py config/barrel1.env
-python barrel.py config/barrel2.env
-```
+1. **Queue:** `python queue_server.py`. Começa com o URL de `QUEUE_SEED`. O estado é só em memória: reiniciar a Queue começa uma fila limpa.
+2. **Gateway:** `python gateway.py`.
+3. **Barrels:** um por terminal ou máquina, cada um com o seu ficheiro de configuração:
+
+   ```bash
+   python barrel.py config/barrel1.env
+   python barrel.py config/barrel2.env
+   ```
+
+4. *Downloaders: por fazer.*
+5. *Cliente: por fazer.*
 
 Para começar com o estado limpo, apagar a pasta `googol/data/`.
 
-*A preencher à medida que os componentes ficam prontos (ordem de arranque e comandos). Todos os comandos correm a partir de `googol/`.*
+### Testes
+
+A partir da raiz do repositório, com o ambiente ativo e o código gRPC gerado:
+
+```bash
+python -m pytest tests
+```
+
+Os testes não precisam de nenhum componente a correr. Mais detalhes em [tests/README.md](tests/README.md).
 
 Gateway (uma só, de preferência a primeira a arrancar; os barrels esperam por ela):
 

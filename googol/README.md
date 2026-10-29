@@ -9,10 +9,10 @@ googol/
 │   ├── googol.env        #   partilhada: Gateway, Queue, timeouts
 │   └── barrelN.env       #   uma por barrel: id, porta, IP, ficheiro de dados
 ├── config.py             # leitura da configuração, usada por todos os componentes
-├── queue_server.py       # por fazer: fila de URLs (por processar + em processamento com timer)
+├── queue_server.py       # fila de URLs (por processar + em processamento com timer)
 ├── downloader.py         # por fazer: download, parsing, multicast fiável para os barrels
-├── barrel.py             # por fazer: índice invertido, páginas, backlinks, persistência, recuperação
-├── gateway.py            # por fazer: entrada dos clientes, registo dos barrels, failover, estatísticas
+├── barrel.py             # índice invertido, páginas, backlinks, persistência (recuperação por fazer)
+├── gateway.py            # entrada dos clientes, registo dos barrels, failover, estatísticas
 └── client.py             # por fazer: UI de linha de comandos
 ```
 
