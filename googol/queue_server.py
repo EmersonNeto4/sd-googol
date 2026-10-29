@@ -9,7 +9,9 @@ Ciclo de vida de um URL::
 
     PutUrls --> por processar --TakeUrl--> em processamento --AckUrl--> fim
                      ^                              |
-                     +--- FailUrl ou timer expira --+   (até QUEUE_MAX_RETRIES vezes)
+                     +--- FailUrl ou timer expira --+   (até QUEUE_MAX_RETRIES vezes;
+                                                         pedidos do utilizador ao início,
+                                                         os outros ao fim)
 
 Arranque, a partir de ``googol/``::
 
@@ -70,6 +72,7 @@ class UrlQueueServicer(googol_pb2_grpc.UrlQueueServicer):
         self.in_progress = {}    # url -> instante (time.monotonic) em que o timer expira
         self.seen = set()        # todos os URLs que já entraram na fila
         self.failures = {}       # url -> número de falhas até agora
+        self.requested = set()   # URLs pedidos pelo utilizador ainda por acabar
         self.lock = threading.Lock()
         if seed:
             with self.lock:
@@ -104,6 +107,7 @@ class UrlQueueServicer(googol_pb2_grpc.UrlQueueServicer):
                 if url in self.pending:
                     self.pending.remove(url)
                 self.failures.pop(url, None)
+                self.requested.add(url)
             elif url in self.seen:
                 continue
             added.append(url)
@@ -115,11 +119,12 @@ class UrlQueueServicer(googol_pb2_grpc.UrlQueueServicer):
         return len(added)
 
     def _fail(self, url, reason):
-        """Tira um URL de "em processamento" e devolve-o ao FIM da fila.
+        """Tira um URL de "em processamento" e devolve-o à fila.
 
         Usada pelo ``FailUrl`` e pelos timers expirados, que são o mesmo caso:
-        o downloader não acabou o URL. Vai para o fim, e não para o início, para
-        que um URL que falha sempre não fique à frente dos outros. Ao fim de
+        o downloader não acabou o URL. Um pedido do utilizador volta ao INÍCIO,
+        para não perder a prioridade; os outros voltam ao FIM, para que um URL
+        que falha sempre não fique à frente dos outros. Ao fim de
         ``max_retries`` regressos desiste dele (ex.: um site em baixo), senão
         andaria às voltas na fila para sempre. Continua em ``seen``, por isso só
         volta a entrar se o utilizador o pedir.
@@ -129,11 +134,17 @@ class UrlQueueServicer(googol_pb2_grpc.UrlQueueServicer):
             return
         self.failures[url] = self.failures.get(url, 0) + 1
         if self.failures[url] > self.max_retries:
+            self.requested.discard(url)
             log.warning("%s, desisto ao fim de %d falhas: %s", reason, self.failures[url], url)
             return
-        self.pending.append(url)
-        log.warning("%s, volta à fila (falha %d de %d): %s",
-                    reason, self.failures[url], self.max_retries, url)
+        if url in self.requested:
+            self.pending.appendleft(url)
+            where = "início"
+        else:
+            self.pending.append(url)
+            where = "fim"
+        log.warning("%s, volta ao %s da fila (falha %d de %d): %s",
+                    reason, where, self.failures[url], self.max_retries, url)
 
     def _requeue_expired(self):
         """Devolve à fila os URLs cujo timer expirou (ver ``_fail``).
@@ -144,7 +155,13 @@ class UrlQueueServicer(googol_pb2_grpc.UrlQueueServicer):
         """
         now = time.monotonic()
         expired = [url for url, deadline in self.in_progress.items() if deadline <= now]
-        for url in expired:
+        user = [url for url in expired if url in self.requested]
+        others = [url for url in expired if url not in self.requested]
+        # Os pedidos do utilizador vão um a um para o início: ao contrário, para
+        # ficarem entre si pela ordem em que estavam
+        for url in reversed(user):
+            self._fail(url, "timer expirou")
+        for url in others:
             self._fail(url, "timer expirou")
 
     def _sizes(self):
@@ -200,6 +217,7 @@ class UrlQueueServicer(googol_pb2_grpc.UrlQueueServicer):
         with self.lock:
             self.in_progress.pop(url, None)
             self.failures.pop(url, None)
+            self.requested.discard(url)
             if url in self.pending:
                 self.pending.remove(url)
             sizes = self._sizes()
@@ -209,7 +227,8 @@ class UrlQueueServicer(googol_pb2_grpc.UrlQueueServicer):
     def FailUrl(self, request, context):
         """O downloader não conseguiu processar o URL: volta logo à fila.
 
-        Não espera que o timer expire. Conta como uma falha para o limite
+        Não espera que o timer expire. Um pedido do utilizador volta ao início,
+        os outros ao fim. Conta como uma falha para o limite
         ``QUEUE_MAX_RETRIES`` (ver ``_fail``).
         """
         url = normalize(request.url)

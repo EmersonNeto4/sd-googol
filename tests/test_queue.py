@@ -332,3 +332,40 @@ def test_ack_e_fail_pela_rede(grpc_queue):
     stub.FailUrl(googol_pb2.Url(url=b), timeout=3)
     assert list(servicer.in_progress) == []
     assert list(servicer.pending) == ["https://b.pt/"]
+
+
+# --------------------------------------------------------------------------
+# Pedidos do utilizador voltam ao início da fila
+# --------------------------------------------------------------------------
+
+def test_pedido_do_utilizador_que_falha_volta_ao_inicio(queue):
+    put(queue, ["https://a.pt/", "https://b.pt/"])
+    put(queue, ["https://p.pt/"], priority=True)
+    fail(queue, take(queue))
+    assert list(queue.pending) == ["https://p.pt/", "https://a.pt/", "https://b.pt/"]
+
+
+def test_pedidos_do_utilizador_expirados_voltam_ao_inicio_pela_ordem():
+    queue = UrlQueueServicer(timeout=0.1, max_retries=MAX_RETRIES)
+    put(queue, ["https://p1.pt/", "https://p2.pt/"], priority=True)
+    take(queue)
+    take(queue)
+    put(queue, ["https://a.pt/"])
+    time.sleep(0.2)
+    assert [take(queue), take(queue), take(queue)] == ["https://p1.pt/", "https://p2.pt/", "https://a.pt/"]
+
+
+def test_pedido_do_utilizador_deixa_de_o_ser_depois_do_ack_ou_da_desistencia(queue):
+    put(queue, ["https://p1.pt/", "https://p2.pt/"], priority=True)
+    ack(queue, take(queue))
+    for _ in range(MAX_RETRIES + 1):
+        fail(queue, take(queue))
+    assert queue.requested == set()
+    assert list(queue.pending) == []
+
+
+def test_url_do_crawler_pedido_pelo_utilizador_passa_a_voltar_ao_inicio(queue):
+    put(queue, ["https://a.pt/", "https://b.pt/"])
+    put(queue, ["https://b.pt/"], priority=True)
+    fail(queue, take(queue))  # b, agora pedido do utilizador
+    assert list(queue.pending) == ["https://b.pt/", "https://a.pt/"]
