@@ -17,6 +17,7 @@ import googol_pb2_grpc
 from queue_server import UrlQueueServicer, normalize
 
 SEED = "https://www.uc.pt/"
+MAX_RETRIES = 3
 
 
 def put(queue, urls, priority=False):
@@ -29,10 +30,20 @@ def take(queue):
     return queue.TakeUrl(empty_pb2.Empty(), None).url
 
 
+def ack(queue, url):
+    """Chama o AckUrl como faria um downloader que acabou o URL."""
+    queue.AckUrl(googol_pb2.Url(url=url), None)
+
+
+def fail(queue, url):
+    """Chama o FailUrl como faria um downloader que não conseguiu o URL."""
+    queue.FailUrl(googol_pb2.Url(url=url), None)
+
+
 @pytest.fixture
 def queue():
     """Uma Queue nova, sem URL inicial."""
-    return UrlQueueServicer(timeout=30)
+    return UrlQueueServicer(timeout=30, max_retries=MAX_RETRIES)
 
 
 @pytest.fixture
@@ -42,7 +53,7 @@ def grpc_queue():
     Devolve ``(servicer, stub)``: o stub fala com o servidor pela rede e o
     servicer permite verificar o estado interno.
     """
-    servicer = UrlQueueServicer(timeout=30)
+    servicer = UrlQueueServicer(timeout=30, max_retries=MAX_RETRIES)
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=4))
     googol_pb2_grpc.add_UrlQueueServicer_to_server(servicer, server)
     port = server.add_insecure_port("127.0.0.1:0")  # 0 = o sistema escolhe uma porta livre
@@ -70,7 +81,7 @@ def test_servidor_responde_aos_4_rpcs(grpc_queue):
 # --------------------------------------------------------------------------
 
 def test_seed_entra_na_fila():
-    assert list(UrlQueueServicer(timeout=30, seed=SEED).pending) == [SEED]
+    assert list(UrlQueueServicer(timeout=30, max_retries=MAX_RETRIES, seed=SEED).pending) == [SEED]
 
 
 def test_sem_seed_a_fila_comeca_vazia(queue):
@@ -176,7 +187,7 @@ def test_take_passa_o_url_para_em_processamento(queue):
 
 
 def test_timer_expirado_volta_a_fila():
-    queue = UrlQueueServicer(timeout=0.1)
+    queue = UrlQueueServicer(timeout=0.1, max_retries=MAX_RETRIES)
     put(queue, ["https://a.pt/"])
     assert take(queue) == "https://a.pt/"
     time.sleep(0.2)
@@ -184,14 +195,14 @@ def test_timer_expirado_volta_a_fila():
 
 
 def test_timer_por_expirar_nao_volta():
-    queue = UrlQueueServicer(timeout=30)
+    queue = UrlQueueServicer(timeout=30, max_retries=MAX_RETRIES)
     put(queue, ["https://a.pt/"])
     take(queue)
     assert take(queue) == ""
 
 
 def test_url_expirado_vai_para_o_fim_da_fila():
-    queue = UrlQueueServicer(timeout=0.1)
+    queue = UrlQueueServicer(timeout=0.1, max_retries=MAX_RETRIES)
     put(queue, ["https://a.pt/"])
     take(queue)
     put(queue, ["https://b.pt/"])
@@ -231,3 +242,93 @@ def test_takeUrl_pela_rede(grpc_queue):
     assert stub.TakeUrl(empty_pb2.Empty(), timeout=3).url == "https://a.pt/"
     assert stub.TakeUrl(empty_pb2.Empty(), timeout=3).url == ""
     assert list(servicer.in_progress) == ["https://a.pt/"]
+
+
+# --------------------------------------------------------------------------
+# Passo 4: AckUrl, FailUrl e limite de tentativas
+# --------------------------------------------------------------------------
+
+def test_ack_tira_o_url_de_em_processamento(queue):
+    put(queue, ["https://a.pt/"])
+    ack(queue, take(queue))
+    assert list(queue.in_progress) == []
+    assert list(queue.pending) == []
+
+
+def test_url_com_ack_nao_volta_a_entrar_sem_prioridade(queue):
+    put(queue, ["https://a.pt/"])
+    ack(queue, take(queue))
+    put(queue, ["https://a.pt/"])
+    assert list(queue.pending) == []
+    put(queue, ["https://a.pt/"], priority=True)  # o utilizador pode pedi-lo outra vez
+    assert list(queue.pending) == ["https://a.pt/"]
+
+
+def test_ack_depois_do_timer_expirar_tira_o_url_da_fila():
+    """O downloader era lento: o timer expirou, mas acabou o URL na mesma."""
+    queue = UrlQueueServicer(timeout=0.1, max_retries=MAX_RETRIES)
+    put(queue, ["https://a.pt/"])
+    take(queue)
+    time.sleep(0.2)
+    take(queue)  # o TakeUrl devolve o URL expirado à fila e entrega-o outra vez
+    ack(queue, "https://a.pt/")
+    assert list(queue.in_progress) == []
+    assert list(queue.pending) == []
+
+
+def test_fail_devolve_o_url_ao_fim_da_fila(queue):
+    put(queue, ["https://a.pt/", "https://b.pt/"])
+    fail(queue, take(queue))
+    assert list(queue.in_progress) == []
+    assert list(queue.pending) == ["https://b.pt/", "https://a.pt/"]
+    assert queue.failures["https://a.pt/"] == 1
+
+
+def test_ack_e_fail_de_url_que_nao_esta_em_processamento_sao_ignorados(queue):
+    put(queue, ["https://a.pt/"])
+    fail(queue, "https://nunca-entregue.pt/")
+    ack(queue, "https://nunca-entregue.pt/")
+    fail(queue, "")
+    assert list(queue.pending) == ["https://a.pt/"]
+    assert queue.failures == {}
+
+
+def test_fail_desiste_ao_fim_de_max_retries_regressos(queue):
+    put(queue, ["https://a.pt/"])
+    for _ in range(MAX_RETRIES):
+        fail(queue, take(queue))
+        assert list(queue.pending) == ["https://a.pt/"]  # ainda volta
+    fail(queue, take(queue))  # falha número MAX_RETRIES + 1
+    assert list(queue.pending) == []
+    assert list(queue.in_progress) == []
+    put(queue, ["https://a.pt/"])  # continua em seen: não volta sem prioridade
+    assert list(queue.pending) == []
+
+
+def test_timer_expirado_tambem_conta_para_o_limite():
+    queue = UrlQueueServicer(timeout=0.05, max_retries=1)
+    put(queue, ["https://a.pt/"])
+    take(queue)
+    time.sleep(0.1)
+    assert take(queue) == "https://a.pt/"  # 1.ª expiração: volta
+    time.sleep(0.1)
+    assert take(queue) == ""               # 2.ª expiração: desiste
+    assert list(queue.in_progress) == []
+
+
+def test_prioridade_recomeca_a_contagem_de_falhas(queue):
+    put(queue, ["https://a.pt/"])
+    fail(queue, take(queue))
+    put(queue, ["https://a.pt/"], priority=True)
+    assert "https://a.pt/" not in queue.failures
+
+
+def test_ack_e_fail_pela_rede(grpc_queue):
+    servicer, stub = grpc_queue
+    stub.PutUrls(googol_pb2.PutUrlsRequest(urls=["https://a.pt/", "https://b.pt/"]), timeout=3)
+    a = stub.TakeUrl(empty_pb2.Empty(), timeout=3).url
+    b = stub.TakeUrl(empty_pb2.Empty(), timeout=3).url
+    stub.AckUrl(googol_pb2.Url(url=a), timeout=3)
+    stub.FailUrl(googol_pb2.Url(url=b), timeout=3)
+    assert list(servicer.in_progress) == []
+    assert list(servicer.pending) == ["https://b.pt/"]
