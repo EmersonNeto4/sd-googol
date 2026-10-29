@@ -73,6 +73,8 @@ Decidido em conjunto a 27/10.
 - Limite de tentativas no `FailUrl` (um URL que falha sempre não pode voltar à fila para sempre).
 - O top 10 das pesquisas perde-se se a Gateway reiniciar. Persistir?
 - ~~**Se a Gateway reiniciar, perde o registo dos barrels.**~~ Resolvido: cada barrel repete o `RegisterBarrel` de 5 em 5 s, e a Gateway tira da lista os barrels que deixam de responder ao `GetStatus`.
+- **Em que ponta da fila volta um URL** cujo timer expirou ou que recebeu `FailUrl`. Proposta: os pedidos do cliente voltam ao início e os links encontrados pelos downloaders voltam ao fim, com o limite de tentativas acima.
+- **O que faz o downloader quando um barrel não responde.** Se usar `FailUrl`, um barrel em baixo bloqueia a indexação toda, porque nenhuma página chega a todos. Proposta: entregar a todos os barrels que a Gateway tem como ativos e deixar o barrel em baixo recuperar a página quando voltar (`ListPages` / `GetPages`).
 
 ### Queue · Downloaders · multicast fiável (Emerson)
 
@@ -93,6 +95,12 @@ O **tamanho do índice** nas estatísticas é o **número de palavras** do barre
 
 | Decisão | Porquê | Alternativa rejeitada |
 |---|---|---|
+| Só as páginas vão para o ficheiro (JSON); o índice e os backlinks são reconstruídos no arranque | Um só sítio com a verdade: o índice e os backlinks derivam das páginas | Gravar as três estruturas e mantê-las coerentes no disco |
+| Gravar num ficheiro `.tmp` e depois `os.replace` | Se o barrel morrer a meio da escrita, o ficheiro antigo continua inteiro e o barrel recupera dele | Escrever por cima do ficheiro (um crash a meio deixa-o corrompido) |
+| O `StorePage` de uma página que já existe tira primeiro a versão antiga do índice | Uma página indexada outra vez pode ter mudado; sem isto ficavam no índice palavras que já não estão nela | Só acrescentar |
+| Empate no número de backlinks desempatado pelo URL (ordem alfabética) | Todos os barrels devolvem a mesma ordem, por isso a página 2 pedida a outro barrel (failover) continua a página 1 | Ordem do `set`, que pode mudar de barrel para barrel |
+| O barrel passa os termos da pesquisa para minúsculas | As palavras chegam ao índice em minúsculas | — |
+| O barrel repete o `RegisterBarrel` de 5 em 5 s (também espera pela Gateway se ela ainda não arrancou) | Sinal de vida, e uma Gateway que reiniciou volta a conhecer os barrels sozinha (checklist: "a gateway recupera de avarias internas") | Registo só no arranque: a Gateway perdia os barrels ao reiniciar |
 
 **Gateway:**
 
@@ -105,13 +113,53 @@ O **tamanho do índice** nas estatísticas é o **número de palavras** do barre
 | `max_workers=20` no servidor | Cada cliente subscrito ocupa uma thread enquanto o stream está aberto. É o mesmo problema do `takeNext` bloqueante da ficha 3 | Ficar com 10 |
 | Se a fila ou nenhum barrel responderem, a Gateway devolve `UNAVAILABLE` e o cliente repete | O pedido não se perde e a Gateway não fica presa | A Gateway repetir sozinha (o cliente ficava à espera sem saber de nada) |
 
-### Perguntas prováveis na defesa
+---
 
-- Como garantem que os Barrels ficam iguais se um falhar a meio de um multicast?
-- O que acontece a um URL se o downloader morrer a meio?
-- Como é que a Gateway escolhe o Barrel e o que faz quando ele falha?
-- Porque é que as estatísticas são por stream e não por refresh?
-- Como é que um Barrel que volta recupera o estado?
+## Perguntas e respostas para a defesa
+
+A defesa é individual: cada um tem de saber responder a **todas**, não só às da sua parte. As respostas descrevem o desenho decidido. Quando a implementação mudar alguma coisa, a resposta é atualizada no mesmo PR. *(Em aberto)* marca o que ainda não decidimos.
+
+### Arquitetura
+
+- **Porque é que o cliente só fala com a Gateway?** Um único ponto de entrada esconde do cliente quantos barrels existem e onde estão. Assim a Gateway pode escolher o barrel, repetir o pedido noutro e medir os tempos de resposta sem o cliente saber.
+- **Porque é que a Gateway não guarda o índice?** Para não ser um ponto único de falha dos dados. O índice vive nos barrels, que são réplicas com persistência própria. Se a Gateway reiniciar, não se perde nenhuma página.
+- **Porque é que a Queue é um processo separado?** Fica isolada atrás do serviço `UrlQueue`: a Gateway e os downloaders não sabem como está implementada. Pode ser reiniciada ou mudada de máquina sem mexer nos outros. É o desenho do quadro da aula.
+- **Como é que o sistema corre em várias máquinas?** Não há endereços no código. Os servidores fazem bind a `0.0.0.0`, e os endereços estão nos ficheiros `.env` (`googol.env` e um `barrelN.env` por barrel), lidos pelo `config.py`. Os barrels anunciam o seu `host:port` no `RegisterBarrel`, por isso ninguém precisa de os ter na configuração.
+
+### Gateway e RPC
+
+- **O que é o `.proto` e o que se gera a partir dele?** É o contrato entre os componentes: os serviços, os métodos e as mensagens. O `grpc_tools.protoc` gera o `googol_pb2.py` (as classes das mensagens) e o `googol_pb2_grpc.py` (a classe base `...Servicer`, que o servidor implementa, e o `...Stub`, que o cliente usa para chamar os métodos remotos como se fossem locais). O código gerado não vai para o repositório: cada um gera-o.
+- **Como é que a Gateway escolhe o barrel?** Entre os que estão registados com `ready=true`, à vez (*round-robin*) por ordem de id, para distribuir a carga. Cada pesquisa começa no barrel seguinte, e se esse falhar tenta o próximo. Um barrel com `ready=false` ainda está a recuperar e daria resultados incompletos.
+- **E se o barrel falhar a meio de uma pesquisa?** A chamada termina com `grpc.RpcError` (`UNAVAILABLE`, ou `DEADLINE_EXCEEDED`, porque cada chamada tem timeout). A Gateway repete o pedido noutro barrel pronto, e o cliente não chega a ver o erro. Só recebe um erro se todos falharem.
+- **Como é que a Gateway sabe que um barrel morreu?** Uma thread da Gateway pede o `GetStatus` a cada barrel de 2 em 2 s (o mesmo pedido dá o tamanho do índice para as estatísticas), e quem não responde sai da lista. Como os barrels repetem o `RegisterBarrel` de 5 em 5 s, um barrel que volte entra de novo sozinho.
+- **Porque é que a paginação não tem estado?** A página pedida vai em cada `SearchRequest`. Assim qualquer barrel responde a qualquer página, e o failover funciona a meio da paginação: se o barrel que deu a página 1 morrer, outro dá a página 2.
+- **Porque é que as estatísticas são por stream e não por refresh?** O enunciado proíbe o refresh periódico. O `SubscribeStats` é um *server streaming RPC*: o cliente chama-o uma vez, a ligação fica aberta, e a Gateway só envia uma mensagem quando algo muda. É o equivalente gRPC de um callback RMI, com a vantagem de o cliente não ter de ser servidor nem abrir uma porta. Cancelar o stream termina a subscrição.
+- **Porque é que o top 10 é calculado na Gateway?** É o único sítio por onde passam todas as pesquisas. Limitação: está só em memória e perde-se se a Gateway reiniciar *(em aberto)*.
+- **O que acontece se a Gateway falhar?** O cliente repete o pedido até ela voltar. O índice não se perde, porque está nos barrels. Os barrels repetem o `RegisterBarrel` de 5 em 5 s, por isso uma Gateway reiniciada volta a conhecê-los sozinha.
+
+### Queue e Downloaders
+
+- **Como garantem que cada URL é processado por um só downloader?** O `TakeUrl` tira o URL de "por processar" e põe-no em "em processamento" numa só operação, protegida por lock. Dois downloaders nunca recebem o mesmo URL.
+- **O que acontece se um downloader morrer a meio de uma página?** O URL fica em "em processamento" até o timer expirar e depois volta à fila, onde outro downloader o apanha. Se o downloader detetar o erro (por exemplo, um 404 ou um timeout no download), chama `FailUrl` e o URL volta logo, sem esperar pelo timer.
+- **O URL volta para o início ou para o fim da fila?** *(Em aberto.)* Proposta: os pedidos do cliente voltam ao início, para não perderem a prioridade, e os links encontrados pelos downloaders voltam ao fim, para um URL problemático não voltar logo a prender outro downloader. Ao fim de N tentativas, o URL é descartado.
+- **E se o timer expirar mas o downloader só estava lento?** A página é processada duas vezes. O resultado é o mesmo, porque o `StorePage` é idempotente. Para isto ser raro, o timer tem de ser maior do que o tempo máximo de processamento de uma página (o timeout do download mais o envio aos barrels).
+- **Porque é que a Queue ignora URLs já vistos?** Sem isso, o mesmo URL volta à fila sempre que outra página aponta para ele, e é indexado vezes sem fim (o problema da ficha 3). A exceção são os pedidos do cliente (`priority=true`), que reindexam a página. Limitação: uma página que muda só é atualizada se o cliente voltar a pedi-la.
+
+### Multicast fiável e barrels
+
+- **Como funciona o multicast fiável?** O downloader pede à Gateway a lista de barrels (`GetBarrels`) e chama `StorePage` em **todos**, incluindo os que estão a recuperar (`ready=false`). Repete o envio a cada barrel até ter confirmação, e só depois confirma o URL à Queue (`AckUrl`). Garantia: ou a página chegou a todos, ou o URL volta à fila e é processado outra vez.
+- **E se um barrel falhar a meio de um multicast?** A página chegou ao barrel 1 mas não ao 2. O downloader repete o envio ao 2. Se o 1 a receber outra vez não faz mal, porque o `StorePage` é idempotente. Se o 2 estiver mesmo em baixo, recupera a página quando voltar, pelo `ListPages` / `GetPages`. *(Em aberto: o downloader não pode ficar à espera de um barrel morto para sempre.)*
+- **Porque é que o `StorePage` é idempotente e porque é que isso importa?** O barrel guarda a página pelo URL, e as palavras e os links em conjuntos: guardar a mesma página duas vezes deixa o mesmo estado. Por isso, se uma confirmação se perder, o downloader reenvia sem criar duplicados. É o que permite repetir até ter confirmação, a base do multicast fiável.
+- **Porque é que se envia a página inteira e não palavra a palavra?** Fica mais barato: 2 chamadas por página com 2 barrels, em vez de uma por palavra, como na ficha 3. E é atómico: o barrel fica com a página toda ou com nada.
+- **Como é que os barrels ficam iguais se não partilham ficheiros?** Recebem todos as mesmas páginas (multicast para todos), derivam delas o índice invertido e os backlinks da mesma forma, e um barrel que perdeu páginas recupera-as dos outros.
+
+### Recuperação de um barrel
+
+- **Como é que um barrel que volta recupera o estado?** Carrega o **seu** ficheiro, com o estado do momento em que morreu (t1), e regista-se com `ready=false`. Pede a um barrel pronto a lista das páginas, só com o URL e o hash de cada uma (`ListPages`), compara-a com a sua e pede só as que não tem ou que mudaram (`GetPages`). No fim regista-se com `ready=true`. Só se transfere o que perdeu entre t1 e t2.
+- **Porque é que se regista antes de sincronizar?** Se sincronizasse primeiro, as páginas indexadas entre o fim da sincronização e o registo não lhe chegavam, porque os downloaders ainda não sabiam que ele existia. Registando primeiro, recebe as páginas novas enquanto recupera as antigas. Pode receber alguma em duplicado, mas o `StorePage` é idempotente.
+- **Porque é que compara listas em vez de pedir "tudo o que mudou depois de t1"?** Pedir por tempo obriga a relógios sincronizados entre máquinas diferentes, o que não está garantido. Comparar listas de URLs e hashes não depende dos relógios.
+- **Para que serve o hash no `PageDigest`?** Para saber se uma página que os dois barrels têm é igual nos dois. Se foi reindexada e mudou, o hash é diferente e o barrel pede-a outra vez. Todos os barrels calculam o hash da mesma forma (título, citação, palavras e links ordenados).
+- **E um barrel novo, sem ficheiro?** Faz o mesmo: como não tem nenhuma página, pede todas. É o extra "um barrel novo sincroniza-se com os existentes".
 
 ---
 

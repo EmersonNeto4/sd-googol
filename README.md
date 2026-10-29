@@ -16,7 +16,7 @@ Implementação em **Python + gRPC**.
 │       └── robot.py
 ├── googol/            # Código do projeto (Gateway, Barrels, Downloaders, Queue, Cliente)
 ├── docs/
-│   ├── relatorio.md       # Relatório de entrega (≤1200 palavras)
+│   ├── relatorio.md       # Rascunho do relatório: notas para redigir o relatório final
 │   ├── defesa.md          # Registo das decisões técnicas e preparação da defesa
 │   ├── WORKFLOW.md        # Divisão de tarefas, plano até à entrega e regras de git
 │   ├── mini_guide.md      # Notas das aulas sobre a arquitetura
@@ -91,6 +91,15 @@ $env:GATEWAY_HOST="192.168.1.10"; python barrel.py config/barrel1.env
 ```
 
 ### Arranque
+
+Barrel (um por terminal ou máquina, cada um com o seu ficheiro de configuração):
+
+```bash
+python barrel.py config/barrel1.env
+python barrel.py config/barrel2.env
+```
+
+Para começar com o estado limpo, apagar a pasta `googol/data/`.
 
 *A preencher à medida que os componentes ficam prontos (ordem de arranque e comandos). Todos os comandos correm a partir de `googol/`.*
 

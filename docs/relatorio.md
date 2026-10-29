@@ -6,20 +6,24 @@ Sistemas Distribuídos 2026/27 · LIACD, Universidade de Coimbra
 <!--
 NOTAS PARA NÓS (comentários HTML: não aparecem no documento final)
 
-- Limite: cerca de 1200 palavras no total (enunciado, 5.2). Orçamento por secção:
+- ESTE FICHEIRO É UM RASCUNHO. Vamos anotando aqui tudo o que fazemos, para não nos escaparem
+  detalhes quando redigirmos o relatório final. Aqui não se corta nada por causa do limite de palavras.
+- O relatório final é redigido a partir deste ficheiro, no fim, e tem cerca de 1200 palavras no total
+  (enunciado, 5.2). Orçamento por secção NO RELATÓRIO FINAL:
     1. Arquitetura ............ ~350   (checklist: 2 pontos)
     2. RPC e failover .......... ~300   (2 pontos)
     3. Replicação .............. ~300   (2 pontos)
     4. Distribuição de tarefas .. ~80   (1 ponto)
     5. Testes .................. tabela (2 pontos)
+    6. Limitações conhecidas ... ~80
 - Quando um componente fica pronto, a secção dele é atualizada NO MESMO PR, e os testes feitos entram na tabela.
-- O porquê de cada decisão está em docs/defesa.md. Aqui fica só o resumo que o avaliador precisa.
+- A tabela completa das decisões (o quê, porquê, alternativa rejeitada) está em docs/defesa.md. Aqui fica o porquê das decisões principais, numa frase cada.
 - Texto marcado com [RASCUNHO] descreve o desenho decidido; confirmar quando estiver implementado.
 -->
 
 ## 1. Arquitetura de software
 
-<!-- ~350 palavras. Componentes, quem comunica com quem, organização do código, configuração. -->
+<!-- No relatório final: ~350 palavras. Componentes, quem comunica com quem, organização do código, configuração. -->
 
 O Googol tem cinco programas, que comunicam por gRPC e podem correr em máquinas diferentes:
 
@@ -37,8 +41,8 @@ flowchart LR
 ```
 
 - **Cliente:** interface de linha de comandos. Fala apenas com a Gateway.
-- **Gateway:** ponto de entrada do sistema. Não guarda dados do índice: para cada pesquisa escolhe um barrel pronto e, se ele falhar, repete o pedido noutro. Mantém o registo dos barrels e envia as estatísticas aos clientes.
-- **UrlQueue:** processo separado com duas filas, "por processar" e "em processamento" (com timer). Os URLs pedidos pelo cliente entram no início da fila, e os URLs já vistos são ignorados.
+- **Gateway:** ponto de entrada do sistema. Não guarda dados do índice: para cada pesquisa escolhe um barrel pronto e, se ele falhar, repete o pedido noutro. Mantém o registo dos barrels, que se registam ao arrancar: um barrel novo aparece sem mudar a configuração dos outros. Envia as estatísticas aos clientes.
+- **UrlQueue:** processo separado com duas filas, "por processar" e "em processamento" (com timer). Os URLs pedidos pelo cliente entram no início da fila, e os URLs já vistos são ignorados, para a mesma página não ser indexada vezes sem fim. Por ser um processo à parte, pode ser reiniciada ou mudada de máquina sem mexer nos outros componentes.
 - **Downloaders:** vários em paralelo. Cada um retira um URL da fila (cada URL é entregue a um só downloader), descarrega e analisa a página com o BeautifulSoup, envia a página a todos os barrels e devolve à fila os links encontrados.
 - **Barrels:** réplicas idênticas do índice, cada uma com a sua persistência. Guardam as páginas (URL, título, citação, palavras, links) e derivam delas o índice invertido e as ligações recebidas por cada página.
 
@@ -48,7 +52,7 @@ flowchart LR
 
 ## 2. Funcionamento do RPC e failover
 
-<!-- ~300 palavras. Interfaces remotas, o stream de estatísticas, e o que acontece quando cada componente falha. -->
+<!-- No relatório final: ~300 palavras. Interfaces remotas, o stream de estatísticas, e o que acontece quando cada componente falha. -->
 
 O contrato tem três serviços:
 
@@ -65,15 +69,15 @@ O contrato tem três serviços:
 [RASCUNHO] **Failover:**
 - *Barrel falha a meio de uma pesquisa:* a Gateway recebe `grpc.RpcError` e repete o pedido noutro barrel pronto.
 - *Downloader falha a meio:* o URL fica em "em processamento" até o timer expirar e volta à fila, sendo processado por outro downloader.
-- *Gateway falha:* o cliente repete o pedido até a Gateway voltar. <!-- Completar: como os barrels voltam a registar-se. -->
+- *Gateway falha:* o cliente repete o pedido até a Gateway voltar. Cada barrel repete o `RegisterBarrel` de 5 em 5 segundos, por isso uma Gateway que reinicia volta a conhecer os barrels sozinha, sem guardar nada em disco.
 
 ## 3. Replicação e multicast fiável
 
-<!-- ~300 palavras. Protocolo de envio para os barrels, garantia de que ficam iguais, recuperação. -->
+<!-- No relatório final: ~300 palavras. Protocolo de envio para os barrels, garantia de que ficam iguais, recuperação. -->
 
 [RASCUNHO] Os barrels têm de ter exatamente a mesma informação, mesmo com avarias de omissão.
 
-**Envio (multicast fiável sobre gRPC):** depois de processar uma página, o downloader pede à Gateway a lista de barrels e chama `StorePage` em cada um, com a página inteira numa só mensagem. Repete o envio a cada barrel até receber confirmação. Só depois confirma o URL à fila (`AckUrl`). Se não conseguir entregar, usa `FailUrl` e o URL volta à fila.
+**Envio (multicast fiável sobre gRPC):** depois de processar uma página, o downloader pede à Gateway a lista de barrels e chama `StorePage` em cada um, com a página inteira numa só mensagem: uma chamada por barrel em vez de uma por palavra, e o barrel fica com a página toda ou com nada. Repete o envio a cada barrel até receber confirmação. Só depois confirma o URL à fila (`AckUrl`). Se não conseguir entregar, usa `FailUrl` e o URL volta à fila.
 
 **Sem duplicados:** o `StorePage` é idempotente. Guardar a mesma página duas vezes deixa o mesmo estado, por isso repetir um envio cuja confirmação se perdeu é seguro.
 
@@ -81,7 +85,7 @@ O contrato tem três serviços:
 
 ## 4. Distribuição de tarefas
 
-<!-- ~80 palavras. -->
+<!-- No relatório final: ~80 palavras. -->
 
 Seguimos a primeira divisão proposta no enunciado (secção 5.3):
 
@@ -115,3 +119,14 @@ O contrato gRPC, os testes de falhas e este relatório foram feitos em conjunto.
 | T16 | Gateway falha | Reiniciar a Gateway com um cliente ligado | O cliente faz retry e continua | — |
 | T17 | Várias máquinas | Configuração da defesa em 2 máquinas | Tudo funciona entre máquinas | — |
 | T18 | Estado limpo | Apagar os dados e arrancar | Barrels e fila começam vazios | — |
+
+## 6. Limitações conhecidas
+
+<!-- No relatório final: ~80 palavras. Rever no fim: tirar o que tiver sido resolvido. -->
+
+[RASCUNHO]
+
+- O top 10 das pesquisas está só em memória na Gateway e perde-se se ela reiniciar.
+- A UrlQueue não é replicada: enquanto está em baixo, a indexação para, mas as pesquisas continuam.
+- Os URLs já vistos não são revisitados: uma página que muda só é atualizada se o utilizador pedir para a indexar outra vez.
+- Na recuperação, a lista de páginas (URL e hash) é enviada inteira, por isso o custo cresce com o tamanho do índice.
