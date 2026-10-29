@@ -42,7 +42,7 @@ flowchart LR
 
 - **Cliente:** interface de linha de comandos. Fala apenas com a Gateway.
 - **Gateway:** ponto de entrada do sistema. Não guarda dados do índice: para cada pesquisa escolhe um barrel pronto e, se ele falhar, repete o pedido noutro. Mantém o registo dos barrels, que se registam ao arrancar: um barrel novo aparece sem mudar a configuração dos outros. Envia as estatísticas aos clientes.
-- **UrlQueue:** processo separado com duas filas, "por processar" e "em processamento" (com timer). Os URLs pedidos pelo cliente entram no início da fila, e os URLs já vistos são ignorados, para a mesma página não ser indexada vezes sem fim. Por ser um processo à parte, pode ser reiniciada ou mudada de máquina sem mexer nos outros componentes.
+- **UrlQueue:** processo separado com duas filas, "por processar" e "em processamento" (com timer). Os URLs pedidos pelo cliente entram no início da fila, e os URLs já vistos são ignorados, para a mesma página não ser indexada vezes sem fim. O `TakeUrl` passa o URL de uma fila para a outra sob o mesmo lock, por isso cada URL está com um só downloader, e não bloqueia: com a fila vazia devolve um URL vazio. Um URL que falha (`FailUrl`) ou cujo timer expira volta à fila, os pedidos do cliente ao início e os outros ao fim, até `QUEUE_MAX_RETRIES` vezes; depois a Queue desiste dele. Os timers são verificados em cada `TakeUrl`, sem uma thread própria. Por ser um processo à parte, pode ser reiniciada ou mudada de máquina sem mexer nos outros componentes.
 - **Downloaders:** vários em paralelo. Cada um retira um URL da fila (cada URL é entregue a um só downloader), descarrega e analisa a página com o BeautifulSoup, envia a página a todos os barrels e devolve à fila os links encontrados.
 - **Barrels:** réplicas idênticas do índice, cada uma com a sua persistência. Guardam as páginas (URL, título, citação, palavras, links) e derivam delas o índice invertido e as ligações recebidas por cada página.
 
@@ -68,7 +68,7 @@ O contrato tem três serviços:
 
 [RASCUNHO] **Failover:**
 - *Barrel falha a meio de uma pesquisa:* a Gateway recebe `grpc.RpcError` e repete o pedido noutro barrel pronto.
-- *Downloader falha a meio:* o URL fica em "em processamento" até o timer expirar e volta à fila, sendo processado por outro downloader.
+- *Downloader falha a meio:* o URL fica em "em processamento" até o timer expirar e volta à fila, sendo processado por outro downloader. Se o downloader detetar o erro (ex.: falha no download), chama `FailUrl` e o URL volta logo. Ao fim de `QUEUE_MAX_RETRIES` regressos, a Queue desiste do URL, para um site em baixo não andar às voltas na fila para sempre.
 - *Gateway falha:* o cliente repete o pedido até a Gateway voltar. Cada barrel repete o `RegisterBarrel` de 5 em 5 segundos, por isso uma Gateway que reinicia volta a conhecer os barrels sozinha, sem guardar nada em disco.
 
 ## 3. Replicação e multicast fiável
@@ -119,6 +119,7 @@ O contrato gRPC, os testes de falhas e este relatório foram feitos em conjunto.
 | T16 | Gateway falha | Reiniciar a Gateway com um cliente ligado | O cliente faz retry e continua | — |
 | T17 | Várias máquinas | Configuração da defesa em 2 máquinas | Tudo funciona entre máquinas | — |
 | T18 | Estado limpo | Apagar os dados e arrancar | Barrels e fila começam vazios | — |
+| T19 | Testes unitários da Queue | `python -m pytest tests/test_queue.py`: 41 testes (prioridade, URLs já vistos, timers, `AckUrl`/`FailUrl`, limite de tentativas, 8 downloaders em paralelo com 300 URLs) | Todos passam; nenhum URL entregue duas vezes | Pass (29/10) |
 
 ## 6. Limitações conhecidas
 
@@ -127,6 +128,6 @@ O contrato gRPC, os testes de falhas e este relatório foram feitos em conjunto.
 [RASCUNHO]
 
 - O top 10 das pesquisas está só em memória na Gateway e perde-se se ela reiniciar.
-- A UrlQueue não é replicada: enquanto está em baixo, a indexação para, mas as pesquisas continuam.
+- A UrlQueue não é replicada: enquanto está em baixo, a indexação para, mas as pesquisas continuam. O seu estado é só em memória: se reiniciar, a fila recomeça pelo `QUEUE_SEED` (as páginas já indexadas continuam nos barrels).
 - Os URLs já vistos não são revisitados: uma página que muda só é atualizada se o utilizador pedir para a indexar outra vez.
 - Na recuperação, a lista de páginas (URL e hash) é enviada inteira, por isso o custo cresce com o tamanho do índice.

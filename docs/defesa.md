@@ -70,16 +70,39 @@ Decidido em conjunto a 27/10.
 
 **Em aberto:**
 - Quem normaliza os termos da pesquisa (minúsculas, sem stopwords): a Gateway ou o barrel?
-- Limite de tentativas no `FailUrl` (um URL que falha sempre não pode voltar à fila para sempre).
+- ~~Limite de tentativas no `FailUrl`~~: resolvido na Queue com `QUEUE_MAX_RETRIES` (ver abaixo).
 - O top 10 das pesquisas perde-se se a Gateway reiniciar. Persistir?
 - ~~**Se a Gateway reiniciar, perde o registo dos barrels.**~~ Resolvido: cada barrel repete o `RegisterBarrel` de 5 em 5 s, e a Gateway tira da lista os barrels que deixam de responder ao `GetStatus`.
-- **Em que ponta da fila volta um URL** cujo timer expirou ou que recebeu `FailUrl`. Proposta: os pedidos do cliente voltam ao início e os links encontrados pelos downloaders voltam ao fim, com o limite de tentativas acima.
+- ~~Em que ponta da fila volta um URL~~ cujo timer expirou ou que recebeu `FailUrl`: resolvido a 29/10, os pedidos do utilizador voltam ao início e os outros ao fim (ver abaixo).
 - **O que faz o downloader quando um barrel não responde.** Se usar `FailUrl`, um barrel em baixo bloqueia a indexação toda, porque nenhuma página chega a todos. Proposta: entregar a todos os barrels que a Gateway tem como ativos e deixar o barrel em baixo recuperar a página quando voltar (`ListPages` / `GetPages`).
 
 ### Queue · Downloaders · multicast fiável (Emerson)
 
+**Queue** (`googol/queue_server.py`):
+
 | Decisão | Porquê | Alternativa rejeitada |
 |---|---|---|
+| "Por processar" num `deque` e "em processamento" num `dict` URL → instante em que o timer expira | O `deque` tira e põe nas duas pontas em O(1): `popleft` para entregar, `appendleft` para a prioridade do utilizador. O `dict` encontra e remove um URL em O(1) no `AckUrl` | `queue.Queue` da ficha 3: não deixa pôr no início nem tirar do meio |
+| Um só `threading.Lock` para todo o estado | O gRPC atende cada pedido numa thread, e as operações são compostas (ver se existe e depois acrescentar; tirar de uma fila e pôr na outra) | Um lock por estrutura: mais fácil de errar e criar um deadlock |
+| Os timers são verificados no início de cada `TakeUrl` | Só interessa reaproveitar um URL quando há um downloader a pedir trabalho, por isso dispensa uma thread só para os timers | Thread que verifica os timers de X em X segundos |
+| Os timers usam `time.monotonic()` | Não salta se o relógio do sistema for acertado (ex.: pela rede); com `time.time()`, um salto para a frente fazia expirar timers antes do tempo | `time.time()` |
+| `TakeUrl` não bloqueia: com a fila vazia devolve logo um URL vazio | Na ficha 3, um `get()` bloqueante podia ocupar todas as threads do servidor | Esperar até haver um URL |
+| Um URL que falha (`FailUrl`) ou expira volta à fila: **os pedidos do utilizador ao início, os outros ao fim** | O pedido do utilizador não perde a prioridade; um link do crawler que falha sempre não fica à frente dos outros. Os pedidos do utilizador ficam num conjunto (`requested`) até ao Ack ou à desistência. Se vários expiram ao mesmo tempo, voltam ao início pela ordem em que estavam | Todos ao fim (o pedido do utilizador ficava atrás de todo o crawl); todos ao início (um link problemático prendia logo outro downloader) |
+| Limite de tentativas `QUEUE_MAX_RETRIES` (3): o URL volta à fila 3 vezes e à **4.ª falha** a Queue desiste dele. O `FailUrl` e o timer expirado contam da mesma forma (função `_fail`) | Sem limite, um URL que dá sempre erro (ex.: site em baixo) andava às voltas na fila para sempre. Continua em `seen`, por isso só volta se o utilizador o pedir | Sem limite |
+| Um pedido do utilizador recomeça a contagem de falhas | O utilizador pediu-o explicitamente, por isso tem direito a todas as tentativas outra vez, mesmo que a Queue já tenha desistido dele | Manter a contagem antiga |
+| Um URL em processamento nunca entra outra vez, nem com prioridade | Garante que cada URL está com um só downloader de cada vez (item da checklist) | Aceitar e arriscar dois downloaders na mesma página |
+| O `AckUrl` também tira o URL da fila por processar | Se o timer expirou mas o downloader acabou a seguir, a página já está nos barrels e não é preciso processá-la outra vez | Processar outra vez |
+| URLs normalizados: sem `#fragmento` e só http(s) | `pagina#a` e `pagina#b` são a mesma página; `mailto:` não se descarrega | Comparar os URLs tal como vêm |
+| Estado só em memória | Mais simples, e a checklist não pede persistência da Queue | Gravar a fila em ficheiro (a considerar se houver tempo) |
+
+**Testes da Queue** ([tests/test_queue.py](../tests/test_queue.py), 29/10, 41 testes, todos *pass*):
+
+- *Servidor:* responde aos 4 RPCs pela rede.
+- *`PutUrls`:* URL inicial; ordem de chegada; URLs já vistos e duplicados no mesmo pedido ignorados; normalização (`#fragmento`, espaços, `mailto:`, `javascript:`); prioridade no início pela ordem pedida, aceita um URL já visto e passa para o início um que já estava na fila; 8 threads com os mesmos 200 URLs sem duplicados.
+- *`TakeUrl` e timers:* entrega pela ordem; fila vazia devolve URL vazio; o URL passa para "em processamento"; timer expirado volta e é entregue outra vez; timer por expirar não volta; URL em processamento não entra outra vez, nem com prioridade; 8 downloaders em paralelo com 300 URLs, cada um entregue uma só vez.
+- *`AckUrl`, `FailUrl` e limite:* Ack tira o URL de vez (e da fila, se o timer tinha expirado); `FailUrl` devolve ao fim e conta a falha; Ack/Fail de um URL que não está em processamento são ignorados; desistência à 4.ª falha, pelo `FailUrl` e pelo timer; prioridade recomeça a contagem.
+- *Pedidos do utilizador:* voltam ao início quando falham ou expiram, pela ordem em que estavam; deixam de o ser depois do Ack ou da desistência.
+- Os grupos `PutUrls`, `TakeUrl` e Ack/Fail têm também um teste com um servidor gRPC verdadeiro.
 
 ### Barrels · Gateway · Cliente (Gonçalo)
 
@@ -141,8 +164,11 @@ A defesa é individual: cada um tem de saber responder a **todas**, não só às
 
 - **Como garantem que cada URL é processado por um só downloader?** O `TakeUrl` tira o URL de "por processar" e põe-no em "em processamento" numa só operação, protegida por lock. Dois downloaders nunca recebem o mesmo URL.
 - **O que acontece se um downloader morrer a meio de uma página?** O URL fica em "em processamento" até o timer expirar e depois volta à fila, onde outro downloader o apanha. Se o downloader detetar o erro (por exemplo, um 404 ou um timeout no download), chama `FailUrl` e o URL volta logo, sem esperar pelo timer.
-- **O URL volta para o início ou para o fim da fila?** *(Em aberto.)* Proposta: os pedidos do cliente voltam ao início, para não perderem a prioridade, e os links encontrados pelos downloaders voltam ao fim, para um URL problemático não voltar logo a prender outro downloader. Ao fim de N tentativas, o URL é descartado.
-- **E se o timer expirar mas o downloader só estava lento?** A página é processada duas vezes. O resultado é o mesmo, porque o `StorePage` é idempotente. Para isto ser raro, o timer tem de ser maior do que o tempo máximo de processamento de uma página (o timeout do download mais o envio aos barrels).
+- **O URL volta para o início ou para o fim da fila?** Depende de quem o pediu. Os pedidos do utilizador voltam ao início, para não perderem a prioridade; a Queue sabe quais são porque os guarda num conjunto (`requested`) desde o `PutUrls` com `priority=true` até ao Ack. Os links encontrados pelos downloaders voltam ao fim, para um URL problemático não voltar logo a prender outro downloader.
+- **Quantas vezes tenta um URL?** Volta à fila até `QUEUE_MAX_RETRIES` vezes (3 por omissão); à 4.ª falha, a Queue desiste e regista-o no log. O `FailUrl` e o timer expirado contam da mesma forma. O URL continua nos já vistos, por isso só volta se o utilizador o pedir, e aí a contagem recomeça.
+- **E se o timer expirar mas o downloader só estava lento?** O URL volta à fila. Se o downloader lento acabar e fizer `AckUrl` antes de outro o apanhar, a Queue tira-o da fila e não é processado outra vez. Se outro downloader já o apanhou, a página é processada duas vezes, mas o resultado é o mesmo, porque o `StorePage` é idempotente. Para isto ser raro, o timer (`QUEUE_TIMEOUT`) tem de ser maior do que o tempo máximo de processamento de uma página (o timeout do download mais o envio aos barrels).
+- **Porque é que usaram `deque` e não `queue.Queue`, como na ficha 3?** A `queue.Queue` só tira de uma ponta e põe na outra. A Queue precisa de pôr no início (pedidos do utilizador), tirar do meio (um URL pedido que já estava na fila) e fazer operações compostas entre as duas filas, que precisam do nosso próprio lock de qualquer forma. O `deque` faz `popleft`, `append` e `appendleft` em O(1).
+- **Como é que os timers expiram sem uma thread própria?** No início de cada `TakeUrl`, a Queue percorre "em processamento" e devolve à fila os URLs cujo instante de expiração já passou. Só interessa reaproveitar um URL quando um downloader pede trabalho, por isso não é preciso verificar antes. O instante vem do `time.monotonic()`, que não salta se o relógio do sistema for acertado.
 - **Porque é que a Queue ignora URLs já vistos?** Sem isso, o mesmo URL volta à fila sempre que outra página aponta para ele, e é indexado vezes sem fim (o problema da ficha 3). A exceção são os pedidos do cliente (`priority=true`), que reindexam a página. Limitação: uma página que muda só é atualizada se o cliente voltar a pedi-la.
 
 ### Multicast fiável e barrels
