@@ -18,7 +18,9 @@ Arranque, a partir de ``googol/``::
 import logging
 import sys
 import threading
+from collections import deque
 from concurrent import futures
+from urllib.parse import urldefrag
 
 import grpc
 from google.protobuf import empty_pb2
@@ -34,27 +36,96 @@ except ImportError:
 log = logging.getLogger("queue")
 
 
+def normalize(url):
+    """Normaliza um URL para não haver duplicados por diferenças irrelevantes.
+
+    Tira os espaços e o fragmento (``#...``), que aponta para uma parte da mesma
+    página. Devolve ``None`` se o URL não for http(s) (ex.: ``mailto:``).
+    """
+    url = urldefrag(url.strip()).url
+    return url if url.startswith(("http://", "https://")) else None
+
+
 class UrlQueueServicer(googol_pb2_grpc.UrlQueueServicer):
     """Implementação do serviço ``UrlQueue`` do ``googol.proto``.
 
-    Todo o estado vai ser protegido por um único ``threading.Lock``: o servidor
-    gRPC atende cada pedido numa thread, e as operações da fila são compostas
+    Todo o estado é protegido por um único ``threading.Lock``: o servidor gRPC
+    atende cada pedido numa thread, e as operações da fila são compostas
     (ex.: "ver se o URL já existe e depois acrescentá-lo"), por isso não são
-    atómicas sozinhas.
+    atómicas sozinhas. Os métodos começados por ``_`` assumem que o lock já
+    está adquirido.
     """
 
     def __init__(self, timeout, seed=None):
-        """Cria a fila.
+        """Cria a fila e, se houver, acrescenta o URL inicial.
 
         :param timeout: segundos que um URL pode estar em processamento.
-        :param seed: URL com que a fila começa (usado a partir do passo 2).
+        :param seed: URL com que a fila começa.
         """
         self.timeout = timeout
-        self.seed = seed
+        self.pending = deque()   # por processar, por ordem
+        self.seen = set()        # todos os URLs que já entraram na fila
         self.lock = threading.Lock()
+        if seed:
+            with self.lock:
+                self._add([seed], priority=False)
+
+    # ------------------------------------------------------------------
+    # Lógica interna (chamar sempre com o lock)
+    # ------------------------------------------------------------------
+
+    def _add(self, urls, priority):
+        """Acrescenta URLs à fila por processar e devolve quantos entraram.
+
+        Sem prioridade, um URL já visto é ignorado: é o que impede o crawler de
+        indexar a mesma página vezes sem fim. Com prioridade (pedido do
+        utilizador), o URL entra sempre e vai para o início da fila, mesmo que
+        já tenha sido indexado: o utilizador pode querer atualizá-lo. Se já
+        estava na fila, passa para o início em vez de ficar repetido.
+
+        A prioridade vale para o pedido inteiro (um só ``priority`` no
+        ``PutUrlsRequest``): os URLs de uma chamada são todos prioritários
+        (Gateway) ou todos normais (downloaders), nunca misturados.
+        """
+        added = []
+        for raw in urls:
+            url = normalize(raw)
+            if url is None or url in added:
+                continue
+            if priority:
+                if url in self.pending:
+                    self.pending.remove(url)
+            elif url in self.seen:
+                continue
+            added.append(url)
+            self.seen.add(url)
+        if priority:
+            self.pending.extendleft(reversed(added))  # reversed mantém a ordem pedida
+        else:
+            self.pending.extend(added)
+        return len(added)
+
+    def _sizes(self):
+        """Texto curto com o tamanho da fila, para os logs."""
+        return f"por processar: {len(self.pending)}"
+
+    # ------------------------------------------------------------------
+    # Métodos RPC
+    # ------------------------------------------------------------------
 
     def PutUrls(self, request, context):
-        """Acrescenta URLs à fila. Por implementar (passo 2)."""
+        """Acrescenta vários URLs de uma vez (``request.urls``).
+
+        Chamado pelos downloaders com os links de uma página e pela Gateway com
+        o URL pedido pelo utilizador (``request.priority = True``).
+        """
+        with self.lock:
+            added = self._add(request.urls, request.priority)
+            sizes = self._sizes()
+        if request.priority:
+            log.info("pedido do utilizador, para o início da fila: %s (%s)", list(request.urls), sizes)
+        elif added:
+            log.debug("%d URL(s) novos (%s)", added, sizes)
         return empty_pb2.Empty()
 
     def TakeUrl(self, request, context):
