@@ -14,6 +14,7 @@ Arranque, a partir de ``googol/``::
     python barrel.py config/barrel1.env
 """
 from concurrent import futures
+import hashlib
 import json
 import os
 import sys
@@ -33,6 +34,29 @@ RESULTS_PER_PAGE = 10
 REGISTER_INTERVAL = 5
 
 
+def page_hash(page):
+    """Hash do conteúdo de uma página, igual em todos os barrels.
+
+    Serve para a recuperação: dois barrels com a mesma página têm o mesmo hash,
+    por isso só se transferem as páginas em falta ou diferentes.
+
+    - SHA-256 e não o ``hash()`` do Python, que muda de processo para processo
+      (``PYTHONHASHSEED``): dois barrels dariam hashes diferentes à mesma página.
+    - As palavras e os links são ordenados porque, no barrel, contam como
+      conjuntos: a ordem não muda o índice, por isso também não muda o hash.
+    - O JSON com ``sort_keys`` e sem espaços dá sempre o mesmo texto para o
+      mesmo conteúdo, em qualquer máquina.
+    """
+    content = {
+        "title": page["title"],
+        "quote": page["quote"],
+        "words": sorted(page["words"]),
+        "links": sorted(page["links"]),
+    }
+    text = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 class BarrelServicer(googol_pb2_grpc.BarrelServicer):
     """Implementação do serviço ``Barrel`` do ``googol.proto``."""
 
@@ -42,7 +66,10 @@ class BarrelServicer(googol_pb2_grpc.BarrelServicer):
         self.pages = {}
         self.index = {}
         self.backlinks = {}
-        # O servidor gRPC atende cada pedido numa thread: o lock protege as três estruturas
+        # URL -> page_hash da página. Calculado quando a página entra, para o
+        # ListPages não ter de recalcular todos os hashes em cada comparação.
+        self.hashes = {}
+        # O servidor gRPC atende cada pedido numa thread: o lock protege as estruturas
         self.lock = threading.Lock()
         self.load()
 
@@ -81,6 +108,7 @@ class BarrelServicer(googol_pb2_grpc.BarrelServicer):
     def add_page(self, url, page):
         """Guarda uma página e acrescenta as palavras e os links dela ao índice e aos backlinks."""
         self.pages[url] = page
+        self.hashes[url] = page_hash(page)
         for word in page["words"]:
             self.index.setdefault(word, set()).add(url)
         for link in page["links"]:
@@ -89,6 +117,7 @@ class BarrelServicer(googol_pb2_grpc.BarrelServicer):
     def remove_page(self, url):
         """Tira do índice e dos backlinks o que uma versão antiga da página lá tinha posto."""
         old = self.pages.pop(url)
+        del self.hashes[url]
         for word in old["words"]:
             self.index[word].discard(url)
             if not self.index[word]:
