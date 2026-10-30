@@ -25,17 +25,19 @@ import googol_pb2
 import googol_pb2_grpc
 import parsing
 
-# Segundos até desistir de um pedido a um barrel ou à fila
-RPC_TIMEOUT = 5
-# Segundos entre verificações dos barrels (tamanho do índice e se continuam vivos)
-STATUS_INTERVAL = 2
-
 
 class GatewayServicer(googol_pb2_grpc.GatewayServicer):
     """Implementação do serviço ``Gateway`` do ``googol.proto``."""
 
-    def __init__(self, queue_address, stopwords):
+    def __init__(self, queue_address, stopwords, rpc_timeout, status_interval):
+        """Prepara a Gateway.
+
+        :param rpc_timeout: segundos até desistir de um pedido a um barrel ou à fila.
+        :param status_interval: segundos entre verificações dos barrels.
+        """
         self.stopwords = stopwords
+        self.rpc_timeout = rpc_timeout
+        self.status_interval = status_interval
         self.queue = googol_pb2_grpc.UrlQueueStub(grpc.insecure_channel(queue_address))
         # id do barrel -> {"address", "ready", "stub", "index_size"}
         self.barrels = {}
@@ -80,7 +82,7 @@ class GatewayServicer(googol_pb2_grpc.GatewayServicer):
         for barrel_id, stub in self.ready_barrels():
             start = time.time()
             try:
-                response = getattr(stub, rpc_name)(request, timeout=RPC_TIMEOUT)
+                response = getattr(stub, rpc_name)(request, timeout=self.rpc_timeout)
             except grpc.RpcError as e:
                 print(f"Barrel {barrel_id} falhou no {rpc_name} ({e.code()}): a tentar o seguinte")
                 continue
@@ -88,18 +90,18 @@ class GatewayServicer(googol_pb2_grpc.GatewayServicer):
         return None
 
     def check_barrels(self):
-        """Thread que, de STATUS_INTERVAL em STATUS_INTERVAL segundos, pede o estado a cada barrel.
+        """Thread que, de ``status_interval`` em ``status_interval`` segundos, pede o estado a cada barrel.
 
         Atualiza o tamanho do índice para as estatísticas e tira da lista os
         barrels que não respondem. Um barrel que volte a registar-se entra de novo.
         """
         while True:
-            time.sleep(STATUS_INTERVAL)
+            time.sleep(self.status_interval)
             with self.lock:
                 barrels = [(barrel_id, b["stub"]) for barrel_id, b in self.barrels.items()]
             for barrel_id, stub in barrels:
                 try:
-                    status = stub.GetStatus(empty_pb2.Empty(), timeout=RPC_TIMEOUT)
+                    status = stub.GetStatus(empty_pb2.Empty(), timeout=self.rpc_timeout)
                 except grpc.RpcError:
                     with self.lock:
                         self.barrels.pop(barrel_id, None)
@@ -122,7 +124,7 @@ class GatewayServicer(googol_pb2_grpc.GatewayServicer):
         """Envia o URL do utilizador para o início da fila (priority = true)."""
         try:
             self.queue.PutUrls(googol_pb2.PutUrlsRequest(urls=[request.url], priority=True),
-                               timeout=RPC_TIMEOUT)
+                               timeout=self.rpc_timeout)
         except grpc.RpcError as e:
             # O cliente recebe o erro e repete o pedido: o URL não se perde
             print(f"Fila indisponível ao indexar {request.url}: {e.code()}")
@@ -237,6 +239,11 @@ def serve():
     cfg = config.load_config()
     port = config.get(cfg, "GATEWAY_PORT")
     try:
+        rpc_timeout = float(config.get(cfg, "GATEWAY_RPC_TIMEOUT"))
+        status_interval = float(config.get(cfg, "GATEWAY_STATUS_INTERVAL"))
+    except ValueError as e:
+        sys.exit(f"Erro: valor inválido na configuração da Gateway: {e}")
+    try:
         stopwords = parsing.load_stopwords()
     except OSError as e:
         sys.exit(f"Erro: não consegui ler as stopwords: {e}")
@@ -245,7 +252,8 @@ def serve():
     # estiver aberto (como o takeNext bloqueante na ficha 3): com poucas threads,
     # alguns clientes subscritos chegavam para a Gateway deixar de responder.
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=20))
-    googol_pb2_grpc.add_GatewayServicer_to_server(GatewayServicer(config.address(cfg, "queue"), stopwords), server)
+    servicer = GatewayServicer(config.address(cfg, "queue"), stopwords, rpc_timeout, status_interval)
+    googol_pb2_grpc.add_GatewayServicer_to_server(servicer, server)
     server.add_insecure_port(f"0.0.0.0:{port}")
     server.start()
     print(f"Gateway a escutar na porta {port}")

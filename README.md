@@ -112,7 +112,7 @@ Todos os comandos correm a partir de `googol/`, cada um num terminal (ou noutra 
    ```
 
    Cada downloader trata um URL de cada vez e envia cada página para todos os barrels registados na Gateway. Se a Queue ou a Gateway ainda não estiverem a correr, ou se não houver barrels, o downloader espera e volta a tentar sozinho, por isso a ordem de arranque não o afeta. Termina com Ctrl+C. As chaves `DOWNLOADER_*` do `googol.env` definem os timeouts, as repetições do envio aos barrels e a espera com a fila vazia.
-5. **Cliente:** `python client.py`. Pode haver vários, em qualquer máquina: só precisam de `GATEWAY_HOST` e `GATEWAY_PORT` no `googol.env`. O menu tem 4 opções: indexar um URL, pesquisar (10 resultados por página: `s` seguinte, `a` anterior, o número de um resultado mostra as páginas que apontam para ele), estatísticas em tempo real (Enter para voltar) e sair. Se a Gateway não responder, o cliente tenta outra vez durante cerca de 20 s.
+5. **Cliente:** `python client.py`. Pode haver vários, em qualquer máquina: só precisam de `GATEWAY_HOST` e `GATEWAY_PORT` no `googol.env`. O menu tem 4 opções: indexar um URL, pesquisar (10 resultados por página: `s` seguinte, `a` anterior, o número de um resultado mostra as páginas que apontam para ele), estatísticas em tempo real (Enter para voltar) e sair. Se a Gateway não responder, o cliente tenta outra vez durante cerca de 20 s. As chaves `CLIENT_*` do `googol.env` definem o timeout, as tentativas e a espera entre elas.
 
 Para começar com o estado limpo, apagar a pasta `googol/data/`.
 

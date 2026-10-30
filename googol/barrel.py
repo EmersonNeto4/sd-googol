@@ -29,9 +29,6 @@ import googol_pb2
 import googol_pb2_grpc
 
 RESULTS_PER_PAGE = 10
-# Segundos entre registos na Gateway. Repetir o registo serve de sinal de vida
-# e faz com que uma Gateway que reiniciou volte a conhecer este barrel.
-REGISTER_INTERVAL = 5
 
 
 def page_hash(page):
@@ -286,10 +283,14 @@ class BarrelServicer(googol_pb2_grpc.BarrelServicer):
                                       words=page["words"], links=page["links"])
 
 
-def register(gateway, barrel_id, address, ready):
-    """Regista o barrel na Gateway. Devolve False se a Gateway não responder."""
+def register(gateway, barrel_id, address, rpc_timeout, ready):
+    """Regista o barrel na Gateway. Devolve False se a Gateway não responder.
+
+    O timeout impede que uma Gateway presa prenda o ciclo do barrel para sempre.
+    """
     try:
-        gateway.RegisterBarrel(googol_pb2.BarrelInfo(id=barrel_id, address=address, ready=ready))
+        gateway.RegisterBarrel(googol_pb2.BarrelInfo(id=barrel_id, address=address, ready=ready),
+                               timeout=rpc_timeout)
         return True
     except grpc.RpcError as e:
         print(f"Gateway não respondeu ao registo: {e.code()}")
@@ -308,7 +309,7 @@ def recover(servicer, gateway, barrel_id, startup, rpc_timeout, recovery_timeout
 
     :param startup: ``True`` no arranque: copia também as páginas com hash
         diferente e avisa quando não há de onde copiar. ``False`` no ciclo de
-        ``REGISTER_INTERVAL`` segundos: só as páginas em falta, e sem mensagens
+        ``BARREL_REGISTER_INTERVAL`` segundos: só as páginas em falta, e sem mensagens
         quando está tudo igual.
     :param rpc_timeout: segundos até desistir do ``GetBarrels`` (``BARREL_RPC_TIMEOUT``).
     :param recovery_timeout: segundos até desistir de cada stream (``BARREL_RECOVERY_TIMEOUT``).
@@ -339,7 +340,7 @@ def recover(servicer, gateway, barrel_id, startup, rpc_timeout, recovery_timeout
 
 
 def heartbeat(servicer, gateway, barrel_id, address, rpc_timeout, recovery_timeout):
-    """Uma volta do ciclo de ``REGISTER_INTERVAL`` segundos de um barrel pronto.
+    """Uma volta do ciclo de ``BARREL_REGISTER_INTERVAL`` segundos de um barrel pronto.
 
     Antes de cada ``RegisterBarrel(ready=True)``, compara-se com um barrel pronto
     e copia as páginas em falta. Se a Gateway o tirou da lista (ex.: não
@@ -355,7 +356,7 @@ def heartbeat(servicer, gateway, barrel_id, address, rpc_timeout, recovery_timeo
     if not recover(servicer, gateway, barrel_id, False, rpc_timeout, recovery_timeout):
         print("Comparação falhou: não me registo como pronto neste ciclo")
         return False
-    return register(gateway, barrel_id, address, ready=True)
+    return register(gateway, barrel_id, address, rpc_timeout, ready=True)
 
 
 def serve():
@@ -369,6 +370,7 @@ def serve():
     try:
         rpc_timeout = float(config.get(cfg, "BARREL_RPC_TIMEOUT"))
         recovery_timeout = float(config.get(cfg, "BARREL_RECOVERY_TIMEOUT"))
+        register_interval = float(config.get(cfg, "BARREL_REGISTER_INTERVAL"))
     except ValueError as e:
         sys.exit(f"Erro: valor inválido na configuração do barrel: {e}")
 
@@ -387,16 +389,16 @@ def serve():
         # 2. Recuperar de um barrel pronto as páginas em falta ou diferentes.
         #    Se falhar, repete as duas coisas: o registo outra vez para uma
         #    Gateway que reinicie entretanto voltar a conhecer este barrel.
-        while not (register(gateway, barrel_id, address, ready=False)
+        while not (register(gateway, barrel_id, address, rpc_timeout, ready=False)
                    and recover(servicer, gateway, barrel_id, True, rpc_timeout, recovery_timeout)):
-            time.sleep(REGISTER_INTERVAL)
+            time.sleep(register_interval)
 
         # 3. Pronto. Repetir o registo para sempre: se a Gateway reiniciar, volta
         #    a conhecer este barrel. Antes de cada registo, copia as páginas em
         #    falta, para um barrel que a Gateway tirou da lista voltar completo.
         while True:
             heartbeat(servicer, gateway, barrel_id, address, rpc_timeout, recovery_timeout)
-            time.sleep(REGISTER_INTERVAL)
+            time.sleep(register_interval)
     except KeyboardInterrupt:
         print("\nA parar o barrel...")
         server.stop(0)
