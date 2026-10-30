@@ -14,7 +14,7 @@ from google.protobuf import empty_pb2
 
 import googol_pb2
 import googol_pb2_grpc
-from barrel import BarrelServicer, page_hash
+from barrel import BarrelServicer, page_hash, recover
 
 PAGE = {"title": "Ação", "quote": "Citação.", "words": ["ação", "coimbra"], "links": ["https://a.pt/"]}
 
@@ -158,3 +158,190 @@ def test_listPages_enquanto_chegam_paginas_novas_nao_falha(grpc_barrel):
     writer.join()
     assert sizes and all(50 <= n <= 150 for n in sizes)
     assert len(list(stub.ListPages(empty_pb2.Empty(), timeout=3))) == 150
+
+
+# --------------------------------------------------------------------------
+# Passo 3: recuperação no arranque (sync_from e recover)
+# --------------------------------------------------------------------------
+
+class FakeSource:
+    """Stub falso de um barrel de origem, para o ``sync_from``.
+
+    Tem as páginas de ``pages``. ``before_page`` corre antes de cada página do
+    ``GetPages`` (para simular o que acontece entretanto) e ``fail_after`` faz
+    o stream falhar depois de N páginas.
+    """
+
+    def __init__(self, pages, before_page=None, fail_after=None):
+        self.pages = pages
+        self.before_page = before_page
+        self.fail_after = fail_after
+        self.requested = None
+
+    def ListPages(self, request, timeout=None):
+        return iter([googol_pb2.PageDigest(url=url, hash=page_hash(p)) for url, p in self.pages.items()])
+
+    def GetPages(self, request, timeout=None):
+        self.requested = list(request.urls)
+        for sent, url in enumerate(request.urls):
+            if self.fail_after is not None and sent == self.fail_after:
+                raise grpc.RpcError("a origem caiu a meio")
+            if self.before_page:
+                self.before_page(url)
+            yield googol_pb2.PageData(url=url, **self.pages[url])
+
+
+class FakeGateway(googol_pb2_grpc.GatewayServicer):
+    """Gateway falsa: o ``GetBarrels`` devolve a lista ``barrels``."""
+
+    def __init__(self, barrels):
+        self.barrels = barrels
+
+    def GetBarrels(self, request, context):
+        return googol_pb2.BarrelList(barrels=self.barrels)
+
+
+def start_server(add_servicer, servicer):
+    """Arranca um servidor gRPC numa porta livre. Devolve ``(server, endereço)``."""
+    server = grpc.server(futures.ThreadPoolExecutor(max_workers=4))
+    add_servicer(servicer, server)
+    port = server.add_insecure_port("127.0.0.1:0")
+    server.start()
+    return server, f"127.0.0.1:{port}"
+
+
+def down_address():
+    """Endereço de um barrel em baixo: a porta de um servidor que já parou."""
+    server, address = start_server(lambda servicer, server: None, None)
+    server.stop(grace=None).wait()
+    return address
+
+
+@pytest.fixture
+def servers():
+    """Arranca servidores gRPC e para-os no fim do teste."""
+    started = []
+
+    def start(add_servicer, servicer):
+        server, address = start_server(add_servicer, servicer)
+        started.append(server)
+        return address
+
+    yield start
+    for server in started:
+        server.stop(grace=None)
+
+
+def gateway_with(servers, barrels):
+    """Stub de uma Gateway falsa com a lista de barrels dada."""
+    address = servers(googol_pb2_grpc.add_GatewayServicer_to_server, FakeGateway(barrels))
+    return googol_pb2_grpc.GatewayStub(grpc.insecure_channel(address))
+
+
+TIMEOUTS = {"rpc_timeout": 3, "recovery_timeout": 5}
+B = dict(PAGE, title="B", words=["bbb"])
+C = dict(PAGE, title="C", words=["ccc"], links=["https://b.pt/"])
+
+
+def test_sync_copia_as_paginas_em_falta_e_ficam_pesquisaveis(barrel, tmp_path):
+    store(barrel, "https://a.pt/", PAGE)
+    copied = barrel.sync_from(FakeSource({"https://a.pt/": PAGE, "https://b.pt/": B, "https://c.pt/": C}),
+                              include_changed=True, timeout=5)
+    assert copied == 2
+    assert set(barrel.pages) == {"https://a.pt/", "https://b.pt/", "https://c.pt/"}
+    assert barrel.index["ccc"] == {"https://c.pt/"}             # índice atualizado
+    assert barrel.backlinks["https://b.pt/"] == {"https://c.pt/"}  # backlinks atualizados
+    reloaded = BarrelServicer("1", str(tmp_path / "barrel1.json"))
+    assert reloaded.hashes == barrel.hashes                      # e gravado no ficheiro
+
+
+def test_sync_sem_nada_em_falta_nao_pede_paginas(barrel):
+    store(barrel, "https://a.pt/", PAGE)
+    source = FakeSource({"https://a.pt/": PAGE})
+    assert barrel.sync_from(source, include_changed=True, timeout=5) == 0
+    assert source.requested is None
+
+
+def test_sync_no_arranque_tambem_copia_as_paginas_diferentes(barrel):
+    store(barrel, "https://a.pt/", PAGE)
+    newer = dict(PAGE, title="Versão nova")
+    assert barrel.sync_from(FakeSource({"https://a.pt/": newer}), include_changed=True, timeout=5) == 1
+    assert barrel.pages["https://a.pt/"]["title"] == "Versão nova"
+
+
+def test_sync_periodico_nao_copia_as_paginas_diferentes(barrel):
+    store(barrel, "https://a.pt/", PAGE)
+    source = FakeSource({"https://a.pt/": dict(PAGE, title="Outra versão"), "https://b.pt/": B})
+    assert barrel.sync_from(source, include_changed=False, timeout=5) == 1
+    assert source.requested == ["https://b.pt/"]
+    assert barrel.pages["https://a.pt/"]["title"] == PAGE["title"]
+
+
+def test_sync_nunca_apaga_paginas_que_a_origem_nao_tem(barrel):
+    store(barrel, "https://a.pt/", PAGE)
+    store(barrel, "https://so-aqui.pt/", B)
+    barrel.sync_from(FakeSource({"https://a.pt/": PAGE}), include_changed=True, timeout=5)
+    assert "https://so-aqui.pt/" in barrel.pages
+
+
+def test_pagina_em_falta_que_chega_pelo_multicast_durante_a_sync_nao_e_substituida(barrel):
+    newest = dict(PAGE, title="A mais recente, do downloader")
+    # Antes de a origem enviar a versão dela, chega a versão nova pelo StorePage
+    source = FakeSource({"https://a.pt/": PAGE}, before_page=lambda url: store(barrel, url, newest))
+    assert barrel.sync_from(source, include_changed=True, timeout=5) == 0
+    assert barrel.pages["https://a.pt/"]["title"] == newest["title"]
+
+
+def test_pagina_diferente_que_muda_outra_vez_durante_a_sync_nao_e_substituida(barrel):
+    store(barrel, "https://a.pt/", PAGE)
+    newest = dict(PAGE, title="A mais recente, do downloader")
+    source = FakeSource({"https://a.pt/": dict(PAGE, title="Versão da origem")},
+                        before_page=lambda url: store(barrel, url, newest))
+    assert barrel.sync_from(source, include_changed=True, timeout=5) == 0
+    assert barrel.pages["https://a.pt/"]["title"] == newest["title"]
+
+
+def test_origem_que_cai_a_meio_deixa_gravado_o_que_ja_chegou(barrel, tmp_path):
+    source = FakeSource({"https://a.pt/": PAGE, "https://b.pt/": B}, fail_after=1)
+    with pytest.raises(grpc.RpcError):
+        barrel.sync_from(source, include_changed=True, timeout=5)
+    reloaded = BarrelServicer("1", str(tmp_path / "barrel1.json"))
+    assert set(reloaded.pages) == {"https://a.pt/"}
+
+
+def test_recover_sem_outro_barrel_pronto_fica_com_as_suas_paginas(barrel, servers):
+    store(barrel, "https://a.pt/", PAGE)
+    other = googol_pb2.BarrelInfo(id="2", address=down_address(), ready=False)  # a recuperar: não serve
+    me = googol_pb2.BarrelInfo(id="1", address="127.0.0.1:1", ready=True)
+    assert recover(barrel, gateway_with(servers, [me, other]), "1", include_changed=True, **TIMEOUTS) is True
+    assert set(barrel.pages) == {"https://a.pt/"}
+
+
+def test_recover_copia_de_um_barrel_pronto(barrel, servers, tmp_path):
+    source = BarrelServicer("2", str(tmp_path / "barrel2.json"))
+    store(source, "https://a.pt/", PAGE)
+    store(source, "https://b.pt/", B)
+    address = servers(googol_pb2_grpc.add_BarrelServicer_to_server, source)
+    gateway = gateway_with(servers, [googol_pb2.BarrelInfo(id="2", address=address, ready=True)])
+    assert recover(barrel, gateway, "1", include_changed=True, **TIMEOUTS) is True
+    assert barrel.hashes == source.hashes
+
+
+def test_recover_se_a_primeira_origem_falhar_usa_a_seguinte(barrel, servers, tmp_path):
+    source = BarrelServicer("3", str(tmp_path / "barrel3.json"))
+    store(source, "https://a.pt/", PAGE)
+    address = servers(googol_pb2_grpc.add_BarrelServicer_to_server, source)
+    gateway = gateway_with(servers, [googol_pb2.BarrelInfo(id="2", address=down_address(), ready=True),
+                                     googol_pb2.BarrelInfo(id="3", address=address, ready=True)])
+    assert recover(barrel, gateway, "1", include_changed=True, **TIMEOUTS) is True
+    assert set(barrel.pages) == {"https://a.pt/"}
+
+
+def test_recover_com_todas_as_origens_em_baixo_falha(barrel, servers):
+    gateway = gateway_with(servers, [googol_pb2.BarrelInfo(id="2", address=down_address(), ready=True)])
+    assert recover(barrel, gateway, "1", include_changed=True, **TIMEOUTS) is False
+
+
+def test_recover_com_a_gateway_em_baixo_falha(barrel):
+    gateway = googol_pb2_grpc.GatewayStub(grpc.insecure_channel(down_address()))
+    assert recover(barrel, gateway, "1", include_changed=True, **TIMEOUTS) is False
