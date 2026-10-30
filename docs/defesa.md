@@ -136,6 +136,18 @@ O **tamanho do índice** nas estatísticas é o **número de palavras** do barre
 | `max_workers=20` no servidor | Cada cliente subscrito ocupa uma thread enquanto o stream está aberto. É o mesmo problema do `takeNext` bloqueante da ficha 3 | Ficar com 10 |
 | Se a fila ou nenhum barrel responderem, a Gateway devolve `UNAVAILABLE` e o cliente repete | O pedido não se perde e a Gateway não fica presa | A Gateway repetir sozinha (o cliente ficava à espera sem saber de nada) |
 
+**Cliente:**
+
+| Decisão | Porquê | Alternativa rejeitada |
+|---|---|---|
+| Menu numerado (indexar, pesquisar, estatísticas, sair) | Há mais operações do que na ficha 3, onde bastava "começa por http" | Adivinhar a operação pelo texto escrito |
+| Uma só função `call(rpc, pedido)` com retry: 10 tentativas, 2 s entre elas, `timeout=5` em cada pedido | Todos os pedidos têm o mesmo tratamento de falhas sem repetir código. Cerca de 20 s chegam para a Gateway reiniciar. Se mesmo assim falhar, avisa e volta ao menu, sem crash | Um `try/except` em cada pedido; repetir para sempre (o utilizador ficava preso) |
+| Retry em qualquer `grpc.RpcError` | Cobre também o `UNAVAILABLE` da Gateway quando a fila ou os barrels estão em baixo. Repetir é seguro: o `StorePage` é idempotente e a Queue ignora URLs repetidos | Distinguir os códigos de erro |
+| Os backlinks pedem-se pelo número do resultado (1 a 10) na lista da pesquisa | O enunciado sugere "uma opção associada a cada resultado"; não é preciso escrever o URL | Uma opção no menu que pede o URL |
+| Uma opção inválida na paginação volta a perguntar sem novo pedido | Não pede a mesma página outra vez, e a pesquisa não conta duas vezes no top 10 | Voltar a pedir a página |
+| Estatísticas: uma thread lê o stream e a principal espera pelo Enter (`input()`); o Enter faz `stream.cancel()` | O `input()` bloqueia, por isso o stream tem de ser lido noutra thread (como o `getUserInput` da ficha 3). O `cancel()` termina a subscrição na Gateway | Mostrar só uma vez (não seria em tempo real); refresh |
+| Se o stream cair, a thread volta a subscrever de 2 em 2 s até o utilizador sair | A Gateway pode reiniciar enquanto o utilizador vê as estatísticas | Voltar ao menu com um erro |
+
 ---
 
 ## Perguntas e respostas para a defesa
@@ -159,6 +171,8 @@ A defesa é individual: cada um tem de saber responder a **todas**, não só às
 - **Porque é que as estatísticas são por stream e não por refresh?** O enunciado proíbe o refresh periódico. O `SubscribeStats` é um *server streaming RPC*: o cliente chama-o uma vez, a ligação fica aberta, e a Gateway só envia uma mensagem quando algo muda. É o equivalente gRPC de um callback RMI, com a vantagem de o cliente não ter de ser servidor nem abrir uma porta. Cancelar o stream termina a subscrição.
 - **Porque é que o top 10 é calculado na Gateway?** É o único sítio por onde passam todas as pesquisas. Limitação: está só em memória e perde-se se a Gateway reiniciar *(em aberto)*.
 - **O que acontece se a Gateway falhar?** O cliente repete o pedido até ela voltar. O índice não se perde, porque está nos barrels. Os barrels repetem o `RegisterBarrel` de 5 em 5 s, por isso uma Gateway reiniciada volta a conhecê-los sozinha.
+- **Como é que o cliente faz retry?** Todos os pedidos passam pela função `call(rpc, pedido)`, que recebe o método do stub como argumento (ex.: `gateway.Search`). Se der `grpc.RpcError`, espera 2 s e repete, até 10 vezes; depois avisa e volta ao menu. Nas estatísticas, a thread que lê o stream volta a subscrever se a ligação cair.
+- **Porque é que o cliente usa uma thread nas estatísticas?** O `input()` que espera pelo Enter bloqueia o programa. As mensagens do stream são lidas noutra thread, ao mesmo tempo. O Enter levanta um `threading.Event` (para a thread saber que é para parar) e faz `stream.cancel()`, o que termina a subscrição na Gateway.
 
 ### Queue e Downloaders
 
