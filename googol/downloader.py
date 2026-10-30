@@ -1,4 +1,4 @@
-"""Downloader do Googol: descarrega as páginas da fila e trata os links delas.
+"""Downloader do Googol: descarrega as páginas da fila e envia-as para os barrels.
 
 Cada processo trata um URL de cada vez. Para ter vários downloaders, arranca-se
 este programa várias vezes, em uma ou mais máquinas: a Queue entrega cada URL
@@ -6,12 +6,18 @@ a um só deles.
 
 Ciclo de cada URL::
 
-    TakeUrl --> download --> parsing --> PutUrls (links) --> AckUrl
-                   |
-                   +-- erro HTTP, timeout ou falha de rede --> FailUrl (volta à fila)
+    GetBarrels --> TakeUrl --> download --> parsing --> StorePage em TODOS --> PutUrls --> AckUrl
+                                  |                            |                (links)
+                                  +--------- falhou -----------+--> FailUrl (volta à fila)
 
 Uma página que não é HTML (ex.: um PDF) leva ``AckUrl`` sem ser indexada.
-Se a Queue não responder, o downloader espera e tenta outra vez, sem terminar.
+Se a Queue ou a Gateway não responderem, ou se não houver barrels, o
+downloader espera e tenta outra vez, sem terminar.
+
+Multicast fiável (ver ``store``): a página só leva ``AckUrl`` depois de TODOS
+os barrels confirmarem o ``StorePage``. Se algum não confirmar, o URL volta à
+fila e é enviado outra vez mais tarde; o ``StorePage`` é idempotente, por isso
+os barrels que já a tinham ficam iguais.
 
 Arranque, a partir de ``googol/``::
 
@@ -44,19 +50,25 @@ HTML_TYPES = ("text/html", "application/xhtml+xml")
 class Downloader:
     """Um downloader: pede URLs à Queue e processa-os um de cada vez."""
 
-    def __init__(self, queue, stopwords, http_timeout, rpc_timeout):
+    def __init__(self, queue, gateway, stopwords, http_timeout, rpc_timeout, store_retries):
         """Guarda as ligações e a configuração.
 
         :param queue: stub gRPC do serviço ``UrlQueue``.
+        :param gateway: stub gRPC do serviço ``Gateway`` (dá a lista dos barrels).
         :param stopwords: conjunto devolvido por ``parsing.load_stopwords``.
         :param http_timeout: segundos até desistir do download de uma página.
         :param rpc_timeout: segundos até desistir de uma chamada gRPC.
+        :param store_retries: vezes que um ``StorePage`` é repetido num barrel
+            que não confirmou, antes de desistir dele.
         """
         self.queue = queue
+        self.gateway = gateway
         self.stopwords = stopwords
         self.http_timeout = http_timeout
         self.rpc_timeout = rpc_timeout
-        self.queue_down = False  # para só avisar quando a Queue cai e quando volta
+        self.store_retries = store_retries
+        self.barrel_stubs = {}  # endereço -> stub: reaproveita o canal gRPC entre URLs
+        self.down = set()       # serviços em baixo, para só avisar quando caem e quando voltam
 
     def run(self, idle_wait):
         """Repete o ciclo para sempre; espera ``idle_wait`` segundos quando não há trabalho."""
@@ -64,37 +76,70 @@ class Downloader:
             if not self.step():
                 time.sleep(idle_wait)
 
+    def _down(self, service, message):
+        """Avisa que um serviço está em baixo, só na primeira vez seguida."""
+        if service not in self.down:
+            log.warning("%s: vou tentando outra vez", message)
+            self.down.add(service)
+
+    def _up(self, service):
+        """Avisa que um serviço que estava em baixo voltou."""
+        if service in self.down:
+            log.info("%s: de novo disponível", service)
+            self.down.discard(service)
+
     def step(self):
         """Pede um URL à Queue e processa-o. Devolve ``False`` se não houve nada para fazer.
 
+        Primeiro confirma que há barrels: sem eles a página não pode ser
+        guardada, e tirar o URL da fila só gastava as tentativas dele.
         Não lança exceções: o downloader nunca pode parar por causa de um URL.
         Se algo falhar depois do ``TakeUrl`` e o downloader não conseguir
         avisar a Queue, o URL fica "em processamento" e o timer da Queue
         devolve-o à fila.
         """
+        barrels = self.get_barrels()
+        if not barrels:
+            return False
+
         try:
             url = self.queue.TakeUrl(empty_pb2.Empty(), timeout=self.rpc_timeout).url
         except grpc.RpcError as e:
-            if not self.queue_down:
-                log.warning("a Queue não responde (%s): vou tentando outra vez", e.code())
-                self.queue_down = True
+            self._down("Queue", f"Queue não responde ({e.code()})")
             return False
-        if self.queue_down:
-            log.info("a Queue voltou a responder")
-            self.queue_down = False
+        self._up("Queue")
         if not url:
             return False  # fila vazia
 
         try:
-            self.process(url)
+            self.process(url, barrels)
         except grpc.RpcError as e:
             log.warning("a Queue não respondeu (%s) a meio de %s: o timer devolve-o à fila", e.code(), url)
         except Exception:  # rede de segurança: um URL estranho não pode deitar abaixo o downloader
             log.exception("erro inesperado com %s: o timer devolve-o à fila", url)
         return True
 
-    def process(self, url):
-        """Trata um URL: download, parsing, links para a Queue e ``AckUrl``.
+    def get_barrels(self):
+        """Lista dos barrels registados na Gateway, prontos ou a recuperar.
+
+        É pedida antes de cada URL, para estar sempre atualizada: a Gateway
+        tira da lista os barrels que deixam de responder e acrescenta os que se
+        registam. Devolve uma lista vazia se a Gateway não responder.
+        """
+        try:
+            barrels = list(self.gateway.GetBarrels(empty_pb2.Empty(), timeout=self.rpc_timeout).barrels)
+        except grpc.RpcError as e:
+            self._down("Gateway", f"Gateway não responde ({e.code()})")
+            return []
+        self._up("Gateway")
+        if not barrels:
+            self._down("barrels", "nenhum barrel registado na Gateway")
+            return []
+        self._up("barrels")
+        return barrels
+
+    def process(self, url, barrels):
+        """Trata um URL: download, parsing, ``StorePage``, links para a Queue e ``AckUrl``.
 
         Lança ``grpc.RpcError`` se a Queue não responder (tratado no ``step``).
         """
@@ -112,12 +157,55 @@ class Downloader:
             self.queue.AckUrl(googol_pb2.Url(url=url), timeout=self.rpc_timeout)
             return
 
-        # Os links relativos partem do URL final, depois dos redirecionamentos
+        # Os links relativos partem do URL final, depois dos redirecionamentos.
+        # A página é guardada com o URL que veio da Queue, o mesmo do Ack.
         page = parsing.parse_page(final_url, content, self.stopwords)
+        failed = self.store(googol_pb2.PageData(url=url, **page), barrels)
+        if failed:
+            log.warning("barrel(s) %s não confirmaram, volta à fila: %s", ", ".join(failed), url)
+            self.queue.FailUrl(googol_pb2.Url(url=url), timeout=self.rpc_timeout)
+            return
         self.queue.PutUrls(googol_pb2.PutUrlsRequest(urls=page["links"]), timeout=self.rpc_timeout)
         # O Ack usa o URL que veio da Queue: é esse que ela tem em processamento
         self.queue.AckUrl(googol_pb2.Url(url=url), timeout=self.rpc_timeout)
-        log.info("processado: %s (%d palavras, %d links)", url, len(page["words"]), len(page["links"]))
+        log.info("indexado em %d barrel(s): %s (%d palavras, %d links)",
+                 len(barrels), url, len(page["words"]), len(page["links"]))
+
+    def store(self, page, barrels):
+        """Multicast fiável: envia a página a TODOS os barrels da lista.
+
+        Os barrels a recuperar (``ready=false``) também recebem, para não
+        perderem as páginas novas enquanto recuperam as antigas.
+        Devolve os ids dos barrels que não confirmaram: o ``process`` só faz
+        ``AckUrl`` se a lista vier vazia.
+        """
+        failed = []
+        for barrel in barrels:
+            if not self._store_in(barrel, page):
+                failed.append(barrel.id)
+        return failed
+
+    def _store_in(self, barrel, page):
+        """Envia a página a um barrel, com até ``store_retries`` repetições.
+
+        ``wait_for_ready=True``: se o barrel não estiver ligado, cada tentativa
+        espera até ao timeout que ele aceite a ligação, em vez de falhar logo.
+        Sem isto, todas as tentativas falhavam no mesmo instante, e um barrel a
+        reiniciar não tinha tempo de voltar. Devolve ``True`` se o barrel confirmou.
+        """
+        stub = self.barrel_stubs.get(barrel.address)
+        if stub is None:
+            stub = googol_pb2_grpc.BarrelStub(grpc.insecure_channel(barrel.address))
+            self.barrel_stubs[barrel.address] = stub
+        attempts = 1 + self.store_retries
+        for attempt in range(1, attempts + 1):
+            try:
+                stub.StorePage(page, timeout=self.rpc_timeout, wait_for_ready=True)
+                return True
+            except grpc.RpcError as e:
+                log.warning("barrel %s não confirmou %s (%s), tentativa %d de %d",
+                            barrel.id, page.url, e.code(), attempt, attempts)
+        return False
 
     def download(self, url):
         """Descarrega uma página e devolve ``(url_final, conteúdo em bytes)``.
@@ -146,6 +234,7 @@ def main():
         http_timeout = float(config.get(cfg, "DOWNLOADER_HTTP_TIMEOUT"))
         rpc_timeout = float(config.get(cfg, "DOWNLOADER_RPC_TIMEOUT"))
         idle_wait = float(config.get(cfg, "DOWNLOADER_IDLE_WAIT"))
+        store_retries = int(config.get(cfg, "DOWNLOADER_STORE_RETRIES"))
     except ValueError as e:
         sys.exit(f"Erro: valor inválido na configuração do downloader: {e}")
     try:
@@ -154,9 +243,11 @@ def main():
         sys.exit(f"Erro: não consegui ler as stopwords: {e}")
 
     queue_address = config.address(cfg, "queue")
+    gateway_address = config.address(cfg, "gateway")
     queue = googol_pb2_grpc.UrlQueueStub(grpc.insecure_channel(queue_address))
-    downloader = Downloader(queue, stopwords, http_timeout, rpc_timeout)
-    log.info("downloader a usar a Queue em %s", queue_address)
+    gateway = googol_pb2_grpc.GatewayStub(grpc.insecure_channel(gateway_address))
+    downloader = Downloader(queue, gateway, stopwords, http_timeout, rpc_timeout, store_retries)
+    log.info("downloader a usar a Queue em %s e a Gateway em %s", queue_address, gateway_address)
     try:
         downloader.run(idle_wait)
     except KeyboardInterrupt:
