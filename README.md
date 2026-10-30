@@ -103,6 +103,8 @@ Todos os comandos correm a partir de `googol/`, cada um num terminal (ou noutra 
    python barrel.py config/barrel2.env
    ```
 
+   Um barrel que arranca carrega o seu ficheiro e, antes de responder a pesquisas, copia de um barrel pronto as páginas que lhe faltam. Isto também acontece com um barrel novo ou que volta depois de uma falha, por isso a ordem entre barrels não importa. Depois, de 5 em 5 s, compara-se outra vez com outro barrel e copia o que lhe faltar. As chaves `BARREL_*_TIMEOUT` do `googol.env` definem quanto tempo espera por cada pedido da recuperação.
+
 4. **Downloaders:** um ou mais, cada um num terminal ou máquina. Para ter vários, corre-se o mesmo comando várias vezes:
 
    ```bash

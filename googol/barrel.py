@@ -14,6 +14,7 @@ Arranque, a partir de ``googol/``::
     python barrel.py config/barrel1.env
 """
 from concurrent import futures
+import hashlib
 import json
 import os
 import sys
@@ -33,6 +34,29 @@ RESULTS_PER_PAGE = 10
 REGISTER_INTERVAL = 5
 
 
+def page_hash(page):
+    """Hash do conteúdo de uma página, igual em todos os barrels.
+
+    Serve para a recuperação: dois barrels com a mesma página têm o mesmo hash,
+    por isso só se transferem as páginas em falta ou diferentes.
+
+    - SHA-256 e não o ``hash()`` do Python, que muda de processo para processo
+      (``PYTHONHASHSEED``): dois barrels dariam hashes diferentes à mesma página.
+    - As palavras e os links são ordenados porque, no barrel, contam como
+      conjuntos: a ordem não muda o índice, por isso também não muda o hash.
+    - O JSON com ``sort_keys`` e sem espaços dá sempre o mesmo texto para o
+      mesmo conteúdo, em qualquer máquina.
+    """
+    content = {
+        "title": page["title"],
+        "quote": page["quote"],
+        "words": sorted(page["words"]),
+        "links": sorted(page["links"]),
+    }
+    text = json.dumps(content, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 class BarrelServicer(googol_pb2_grpc.BarrelServicer):
     """Implementação do serviço ``Barrel`` do ``googol.proto``."""
 
@@ -42,7 +66,10 @@ class BarrelServicer(googol_pb2_grpc.BarrelServicer):
         self.pages = {}
         self.index = {}
         self.backlinks = {}
-        # O servidor gRPC atende cada pedido numa thread: o lock protege as três estruturas
+        # URL -> page_hash da página. Calculado quando a página entra, para o
+        # ListPages não ter de recalcular todos os hashes em cada comparação.
+        self.hashes = {}
+        # O servidor gRPC atende cada pedido numa thread: o lock protege as estruturas
         self.lock = threading.Lock()
         self.load()
 
@@ -81,6 +108,7 @@ class BarrelServicer(googol_pb2_grpc.BarrelServicer):
     def add_page(self, url, page):
         """Guarda uma página e acrescenta as palavras e os links dela ao índice e aos backlinks."""
         self.pages[url] = page
+        self.hashes[url] = page_hash(page)
         for word in page["words"]:
             self.index.setdefault(word, set()).add(url)
         for link in page["links"]:
@@ -89,12 +117,75 @@ class BarrelServicer(googol_pb2_grpc.BarrelServicer):
     def remove_page(self, url):
         """Tira do índice e dos backlinks o que uma versão antiga da página lá tinha posto."""
         old = self.pages.pop(url)
+        del self.hashes[url]
         for word in old["words"]:
             self.index[word].discard(url)
             if not self.index[word]:
                 del self.index[word]
         for link in old["links"]:
             self.backlinks[link].discard(url)
+
+    # ------------------------------------------------------------------
+    # Recuperação: copiar de outro barrel o que falta neste
+    # ------------------------------------------------------------------
+
+    def sync_from(self, stub, include_changed, timeout):
+        """Compara este barrel com outro e copia de lá as páginas que faltam aqui.
+
+        1. ``ListPages`` do outro barrel (URL e hash) comparado com os hashes deste;
+        2. ``GetPages`` das páginas em falta e, se ``include_changed``, também
+           das que têm hash diferente;
+        3. cada página é guardada como no ``StorePage``, e o ficheiro é gravado
+           uma só vez no fim.
+
+        Nunca apaga páginas: se este barrel tem páginas que o outro não tem,
+        pode ser o outro que as perdeu, e ele vai buscá-las no seu próprio ciclo.
+        Se o outro barrel falhar a meio, as páginas já recebidas ficam gravadas
+        e o ``grpc.RpcError`` sobe para quem chamou.
+
+        :param stub: ``BarrelStub`` do barrel de origem.
+        :param include_changed: ``True`` no arranque; ``False`` na comparação
+            periódica, onde nenhum dos dois sabe qual é a versão mais recente.
+        :param timeout: segundos até desistir de cada stream (``BARREL_RECOVERY_TIMEOUT``).
+        :return: número de páginas copiadas.
+        """
+        theirs = {d.url: d.hash for d in stub.ListPages(empty_pb2.Empty(), timeout=timeout)}
+        with self.lock:
+            mine = dict(self.hashes)
+        wanted = [url for url, digest in theirs.items()
+                  if url not in mine or (include_changed and mine[url] != digest)]
+        if not wanted:
+            return 0
+
+        copied = 0
+        try:
+            for data in stub.GetPages(googol_pb2.UrlList(urls=wanted), timeout=timeout):
+                if self._apply(data, mine.get(data.url)):
+                    copied += 1
+        finally:
+            if copied:
+                with self.lock:
+                    self.save()
+        return copied
+
+    def _apply(self, data, expected_hash):
+        """Guarda uma página recebida na recuperação, se continuar a fazer falta.
+
+        Enquanto recupera, o barrel também recebe páginas novas dos downloaders.
+        Se uma versão nova da página chegou depois da comparação, o hash local
+        já não é ``expected_hash`` (o que tinha na comparação, ou ``None`` se
+        faltava), e a versão vinda do outro barrel, que pode ser mais antiga,
+        é ignorada. Devolve ``True`` se guardou a página.
+        """
+        page = {"title": data.title, "quote": data.quote,
+                "words": list(data.words), "links": list(data.links)}
+        with self.lock:
+            if self.hashes.get(data.url) != expected_hash:
+                return False
+            if data.url in self.pages:
+                self.remove_page(data.url)
+            self.add_page(data.url, page)
+        return True
 
     # ------------------------------------------------------------------
     # Métodos RPC
@@ -166,6 +257,34 @@ class BarrelServicer(googol_pb2_grpc.BarrelServicer):
                 page_count=len(self.pages),
             )
 
+    def ListPages(self, request, context):
+        """Stream com o URL e o hash de cada página guardada, para outro barrel recuperar.
+
+        A lista é copiada com o lock e enviada sem ele: o envio pela rede pode
+        demorar, e entretanto este barrel tem de continuar a aceitar páginas e
+        pesquisas. Sem a cópia, um ``StorePage`` a meio da iteração dava
+        ``RuntimeError: dictionary changed size during iteration``.
+        """
+        with self.lock:
+            digests = list(self.hashes.items())
+        for url, digest in digests:
+            yield googol_pb2.PageDigest(url=url, hash=digest)
+
+    def GetPages(self, request, context):
+        """Stream com as páginas pedidas, inteiras, para outro barrel recuperar.
+
+        Ignora os URLs que este barrel não tem e envia cada página uma só vez,
+        mesmo que o URL venha repetido no pedido. Tal como no ``ListPages``, as
+        páginas são copiadas com o lock e enviadas sem ele. Basta copiar a
+        referência de cada página: o ``StorePage`` nunca altera uma página
+        guardada, substitui-a por um dicionário novo.
+        """
+        with self.lock:
+            pages = [(url, self.pages[url]) for url in dict.fromkeys(request.urls) if url in self.pages]
+        for url, page in pages:
+            yield googol_pb2.PageData(url=url, title=page["title"], quote=page["quote"],
+                                      words=page["words"], links=page["links"])
+
 
 def register(gateway, barrel_id, address, ready):
     """Regista o barrel na Gateway. Devolve False se a Gateway não responder."""
@@ -177,6 +296,68 @@ def register(gateway, barrel_id, address, ready):
         return False
 
 
+def recover(servicer, gateway, barrel_id, startup, rpc_timeout, recovery_timeout):
+    """Atualiza este barrel a partir de um barrel pronto. Devolve ``True`` se ficou atualizado.
+
+    Os candidatos são os barrels prontos da Gateway, tirando este, por ordem de
+    id; se um falhar, tenta o seguinte. Se não houver nenhum pronto (o primeiro
+    barrel a arrancar, ou todos reiniciados ao mesmo tempo), não há de onde
+    copiar e devolve ``True``: se esperasse, os barrels ficavam todos à espera
+    uns dos outros para sempre. Devolve ``False`` se a Gateway não responder ou
+    se todos os candidatos falharem.
+
+    :param startup: ``True`` no arranque: copia também as páginas com hash
+        diferente e avisa quando não há de onde copiar. ``False`` no ciclo de
+        ``REGISTER_INTERVAL`` segundos: só as páginas em falta, e sem mensagens
+        quando está tudo igual.
+    :param rpc_timeout: segundos até desistir do ``GetBarrels`` (``BARREL_RPC_TIMEOUT``).
+    :param recovery_timeout: segundos até desistir de cada stream (``BARREL_RECOVERY_TIMEOUT``).
+    """
+    try:
+        barrels = gateway.GetBarrels(empty_pb2.Empty(), timeout=rpc_timeout).barrels
+    except grpc.RpcError as e:
+        print(f"Recuperação: a Gateway não respondeu ({e.code()})")
+        return False
+    sources = sorted((b for b in barrels if b.ready and b.id != barrel_id), key=lambda b: b.id)
+    if not sources:
+        if startup:
+            print("Recuperação: nenhum outro barrel pronto, fico com as minhas páginas")
+        return True
+
+    for source in sources:
+        with grpc.insecure_channel(source.address) as channel:
+            try:
+                copied = servicer.sync_from(googol_pb2_grpc.BarrelStub(channel), startup,
+                                            recovery_timeout)
+            except grpc.RpcError as e:
+                print(f"Recuperação: o barrel {source.id} falhou ({e.code()}), a tentar o seguinte")
+                continue
+        if copied:
+            print(f"Recuperação: {copied} página(s) copiada(s) do barrel {source.id}")
+        return True
+    return False
+
+
+def heartbeat(servicer, gateway, barrel_id, address, rpc_timeout, recovery_timeout):
+    """Uma volta do ciclo de ``REGISTER_INTERVAL`` segundos de um barrel pronto.
+
+    Antes de cada ``RegisterBarrel(ready=True)``, compara-se com um barrel pronto
+    e copia as páginas em falta. Se a Gateway o tirou da lista (ex.: não
+    respondeu ao ``GetStatus`` durante uns segundos), perdeu as páginas enviadas
+    entretanto, e só volta à lista por este registo: assim volta já com elas.
+
+    Só as páginas em falta, não as de hash diferente: com os barrels todos a
+    comparar ao mesmo tempo, nenhum sabe qual das duas versões é a mais recente.
+    Se a comparação falhar, salta o registo neste ciclo, para um barrel retirado
+    não voltar à lista sem as páginas. Se não houver nenhum outro barrel pronto,
+    regista-se na mesma. Devolve ``True`` se se registou.
+    """
+    if not recover(servicer, gateway, barrel_id, False, rpc_timeout, recovery_timeout):
+        print("Comparação falhou: não me registo como pronto neste ciclo")
+        return False
+    return register(gateway, barrel_id, address, ready=True)
+
+
 def serve():
     """Arranca o servidor do barrel e mantém-no registado na Gateway."""
     if len(sys.argv) != 2:
@@ -185,6 +366,11 @@ def serve():
     barrel_id = config.get(cfg, "BARREL_ID")
     port = config.get(cfg, "BARREL_PORT")
     address = f"{config.get(cfg, 'BARREL_HOST')}:{port}"
+    try:
+        rpc_timeout = float(config.get(cfg, "BARREL_RPC_TIMEOUT"))
+        recovery_timeout = float(config.get(cfg, "BARREL_RECOVERY_TIMEOUT"))
+    except ValueError as e:
+        sys.exit(f"Erro: valor inválido na configuração do barrel: {e}")
 
     servicer = BarrelServicer(barrel_id, config.get(cfg, "BARREL_DATA"))
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
@@ -195,17 +381,21 @@ def serve():
 
     gateway = googol_pb2_grpc.GatewayStub(grpc.insecure_channel(config.address(cfg, "gateway")))
 
-    # 1. Registar com ready = false: passa a receber as páginas novas dos
-    #    downloaders, mas a Gateway ainda não lhe manda pesquisas.
-    while not register(gateway, barrel_id, address, ready=False):
-        time.sleep(REGISTER_INTERVAL)
-
-    # 2. Recuperar as páginas que faltam (ListPages/GetPages): parte do Emerson.
-
-    # 3. Pronto. Repetir o registo para sempre: se a Gateway reiniciar, volta a conhecer este barrel.
     try:
+        # 1. Registar com ready = false: passa a receber as páginas novas dos
+        #    downloaders, mas a Gateway ainda não lhe manda pesquisas.
+        # 2. Recuperar de um barrel pronto as páginas em falta ou diferentes.
+        #    Se falhar, repete as duas coisas: o registo outra vez para uma
+        #    Gateway que reinicie entretanto voltar a conhecer este barrel.
+        while not (register(gateway, barrel_id, address, ready=False)
+                   and recover(servicer, gateway, barrel_id, True, rpc_timeout, recovery_timeout)):
+            time.sleep(REGISTER_INTERVAL)
+
+        # 3. Pronto. Repetir o registo para sempre: se a Gateway reiniciar, volta
+        #    a conhecer este barrel. Antes de cada registo, copia as páginas em
+        #    falta, para um barrel que a Gateway tirou da lista voltar completo.
         while True:
-            register(gateway, barrel_id, address, ready=True)
+            heartbeat(servicer, gateway, barrel_id, address, rpc_timeout, recovery_timeout)
             time.sleep(REGISTER_INTERVAL)
     except KeyboardInterrupt:
         print("\nA parar o barrel...")

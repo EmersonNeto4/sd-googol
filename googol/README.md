@@ -13,7 +13,7 @@ googol/
 ├── stopwords/            # listas do stopwords-iso (português e inglês), com fonte e licença
 ├── queue_server.py       # fila de URLs (por processar + em processamento com timer)
 ├── downloader.py         # download, parsing, multicast fiável para todos os barrels
-├── barrel.py             # índice invertido, páginas, backlinks, persistência (recuperação por fazer)
+├── barrel.py             # índice invertido, páginas, backlinks, persistência, recuperação a partir de outro barrel
 ├── gateway.py            # entrada dos clientes, registo dos barrels, failover, estatísticas
 └── client.py             # por fazer: UI de linha de comandos
 ```
