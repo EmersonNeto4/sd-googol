@@ -8,6 +8,7 @@ Arranque, a partir de ``googol/``::
     python client.py
 """
 import math
+import sys
 import threading
 import time
 
@@ -18,11 +19,15 @@ import config
 import googol_pb2
 import googol_pb2_grpc
 
-# Segundos até desistir de um pedido à Gateway (sem isto, uma Gateway presa prendia o cliente)
-RPC_TIMEOUT = 5
-# Tentativas antes de desistir, e segundos entre elas: cerca de 20 s, o tempo de a Gateway reiniciar
-RETRIES = 10
-RETRY_WAIT = 2
+cfg = config.load_config()
+try:
+    # Segundos até desistir de um pedido à Gateway (sem isto, uma Gateway presa prendia o cliente)
+    RPC_TIMEOUT = float(config.get(cfg, "CLIENT_RPC_TIMEOUT"))
+    # Tentativas antes de desistir, e segundos entre elas: o tempo de a Gateway reiniciar
+    RETRIES = int(config.get(cfg, "CLIENT_RETRIES"))
+    RETRY_WAIT = float(config.get(cfg, "CLIENT_RETRY_WAIT"))
+except ValueError as e:
+    sys.exit(f"Erro: valor inválido na configuração do cliente: {e}")
 # Os barrels devolvem os resultados 10 a 10
 RESULTS_PER_PAGE = 10
 
@@ -187,7 +192,6 @@ def watch_stats(gateway):
 
 def run():
     """Liga-se à Gateway e mostra o menu até o utilizador sair."""
-    cfg = config.load_config()
     channel = grpc.insecure_channel(config.address(cfg, "gateway"))
     gateway = googol_pb2_grpc.GatewayStub(channel)
 
