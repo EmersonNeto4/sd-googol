@@ -14,7 +14,7 @@ from google.protobuf import empty_pb2
 
 import googol_pb2
 import googol_pb2_grpc
-from barrel import BarrelServicer, page_hash, recover
+from barrel import BarrelServicer, heartbeat, page_hash, recover
 
 PAGE = {"title": "Ação", "quote": "Citação.", "words": ["ação", "coimbra"], "links": ["https://a.pt/"]}
 
@@ -192,13 +192,23 @@ class FakeSource:
 
 
 class FakeGateway(googol_pb2_grpc.GatewayServicer):
-    """Gateway falsa: o ``GetBarrels`` devolve a lista ``barrels``."""
+    """Gateway falsa: o ``GetBarrels`` devolve a lista ``barrels``.
 
-    def __init__(self, barrels):
+    Cada ``RegisterBarrel`` fica em ``registered``, com o que ``on_register()``
+    devolver nesse momento (ex.: quantas páginas o barrel já tinha).
+    """
+
+    def __init__(self, barrels, on_register=lambda: None):
         self.barrels = barrels
+        self.on_register = on_register
+        self.registered = []
 
     def GetBarrels(self, request, context):
         return googol_pb2.BarrelList(barrels=self.barrels)
+
+    def RegisterBarrel(self, request, context):
+        self.registered.append((request.id, request.ready, self.on_register()))
+        return empty_pb2.Empty()
 
 
 def start_server(add_servicer, servicer):
@@ -313,7 +323,7 @@ def test_recover_sem_outro_barrel_pronto_fica_com_as_suas_paginas(barrel, server
     store(barrel, "https://a.pt/", PAGE)
     other = googol_pb2.BarrelInfo(id="2", address=down_address(), ready=False)  # a recuperar: não serve
     me = googol_pb2.BarrelInfo(id="1", address="127.0.0.1:1", ready=True)
-    assert recover(barrel, gateway_with(servers, [me, other]), "1", include_changed=True, **TIMEOUTS) is True
+    assert recover(barrel, gateway_with(servers, [me, other]), "1", startup=True, **TIMEOUTS) is True
     assert set(barrel.pages) == {"https://a.pt/"}
 
 
@@ -323,7 +333,7 @@ def test_recover_copia_de_um_barrel_pronto(barrel, servers, tmp_path):
     store(source, "https://b.pt/", B)
     address = servers(googol_pb2_grpc.add_BarrelServicer_to_server, source)
     gateway = gateway_with(servers, [googol_pb2.BarrelInfo(id="2", address=address, ready=True)])
-    assert recover(barrel, gateway, "1", include_changed=True, **TIMEOUTS) is True
+    assert recover(barrel, gateway, "1", startup=True, **TIMEOUTS) is True
     assert barrel.hashes == source.hashes
 
 
@@ -333,15 +343,87 @@ def test_recover_se_a_primeira_origem_falhar_usa_a_seguinte(barrel, servers, tmp
     address = servers(googol_pb2_grpc.add_BarrelServicer_to_server, source)
     gateway = gateway_with(servers, [googol_pb2.BarrelInfo(id="2", address=down_address(), ready=True),
                                      googol_pb2.BarrelInfo(id="3", address=address, ready=True)])
-    assert recover(barrel, gateway, "1", include_changed=True, **TIMEOUTS) is True
+    assert recover(barrel, gateway, "1", startup=True, **TIMEOUTS) is True
     assert set(barrel.pages) == {"https://a.pt/"}
 
 
 def test_recover_com_todas_as_origens_em_baixo_falha(barrel, servers):
     gateway = gateway_with(servers, [googol_pb2.BarrelInfo(id="2", address=down_address(), ready=True)])
-    assert recover(barrel, gateway, "1", include_changed=True, **TIMEOUTS) is False
+    assert recover(barrel, gateway, "1", startup=True, **TIMEOUTS) is False
 
 
 def test_recover_com_a_gateway_em_baixo_falha(barrel):
     gateway = googol_pb2_grpc.GatewayStub(grpc.insecure_channel(down_address()))
-    assert recover(barrel, gateway, "1", include_changed=True, **TIMEOUTS) is False
+    assert recover(barrel, gateway, "1", startup=True, **TIMEOUTS) is False
+
+
+# --------------------------------------------------------------------------
+# Passo 4: comparação antes de cada registo como pronto (heartbeat)
+# --------------------------------------------------------------------------
+
+def fake_gateway(servers, barrels, on_register=lambda: None):
+    """Gateway falsa servida por gRPC. Devolve ``(servicer, stub)``."""
+    servicer = FakeGateway(barrels, on_register)
+    address = servers(googol_pb2_grpc.add_GatewayServicer_to_server, servicer)
+    return servicer, googol_pb2_grpc.GatewayStub(grpc.insecure_channel(address))
+
+
+def ready_source(servers, tmp_path, pages):
+    """Um barrel "2" pronto, servido por gRPC, com as páginas dadas. Devolve ``BarrelInfo``."""
+    source = BarrelServicer("2", str(tmp_path / "barrel2.json"))
+    for url, page in pages.items():
+        store(source, url, page)
+    address = servers(googol_pb2_grpc.add_BarrelServicer_to_server, source)
+    return googol_pb2.BarrelInfo(id="2", address=address, ready=True)
+
+
+def beat(barrel, gateway_stub):
+    """Uma volta do ciclo de 5 s do barrel "1"."""
+    return heartbeat(barrel, gateway_stub, "1", "127.0.0.1:50061", **TIMEOUTS)
+
+
+def test_barrel_retirado_copia_o_que_perdeu_antes_de_voltar_como_pronto(barrel, servers, tmp_path):
+    # O cenário do Gonçalo: enquanto o barrel 1 esteve fora da lista, só o 2 recebeu b.pt
+    store(barrel, "https://a.pt/", PAGE)
+    source = ready_source(servers, tmp_path, {"https://a.pt/": PAGE, "https://b.pt/": B})
+    gateway, stub = fake_gateway(servers, [source], on_register=lambda: len(barrel.pages))
+    assert beat(barrel, stub) is True
+    assert gateway.registered == [("1", True, 2)]  # registou-se como pronto JÁ com as 2 páginas
+
+
+def test_heartbeat_nao_copia_as_paginas_de_hash_diferente(barrel, servers, tmp_path):
+    store(barrel, "https://a.pt/", PAGE)
+    source = ready_source(servers, tmp_path, {"https://a.pt/": dict(PAGE, title="Outra versão")})
+    gateway, stub = fake_gateway(servers, [source])
+    assert beat(barrel, stub) is True
+    assert barrel.pages["https://a.pt/"]["title"] == PAGE["title"]
+    assert [ready for _, ready, _ in gateway.registered] == [True]
+
+
+def test_heartbeat_sozinho_regista_se_na_mesma(barrel, servers):
+    me = googol_pb2.BarrelInfo(id="1", address="127.0.0.1:50061", ready=True)
+    gateway, stub = fake_gateway(servers, [me])
+    assert beat(barrel, stub) is True
+    assert gateway.registered == [("1", True, None)]
+
+
+def test_heartbeat_com_a_origem_em_baixo_salta_o_registo(barrel, servers):
+    dead = googol_pb2.BarrelInfo(id="2", address=down_address(), ready=True)
+    gateway, stub = fake_gateway(servers, [dead])
+    assert beat(barrel, stub) is False
+    assert gateway.registered == []  # nem como pronto nem como "a recuperar"
+
+
+def test_heartbeat_com_a_gateway_em_baixo_nao_lanca_excecao(barrel):
+    stub = googol_pb2_grpc.GatewayStub(grpc.insecure_channel(down_address()))
+    assert beat(barrel, stub) is False
+
+
+def test_heartbeat_com_tudo_igual_nao_grava_o_ficheiro(barrel, servers, tmp_path):
+    store(barrel, "https://a.pt/", PAGE)
+    source = ready_source(servers, tmp_path, {"https://a.pt/": PAGE})
+    _, stub = fake_gateway(servers, [source])
+    data_file = tmp_path / "barrel1.json"
+    before = data_file.stat().st_mtime_ns
+    beat(barrel, stub)
+    assert data_file.stat().st_mtime_ns == before
