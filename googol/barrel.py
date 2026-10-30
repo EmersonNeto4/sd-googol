@@ -195,6 +195,34 @@ class BarrelServicer(googol_pb2_grpc.BarrelServicer):
                 page_count=len(self.pages),
             )
 
+    def ListPages(self, request, context):
+        """Stream com o URL e o hash de cada página guardada, para outro barrel recuperar.
+
+        A lista é copiada com o lock e enviada sem ele: o envio pela rede pode
+        demorar, e entretanto este barrel tem de continuar a aceitar páginas e
+        pesquisas. Sem a cópia, um ``StorePage`` a meio da iteração dava
+        ``RuntimeError: dictionary changed size during iteration``.
+        """
+        with self.lock:
+            digests = list(self.hashes.items())
+        for url, digest in digests:
+            yield googol_pb2.PageDigest(url=url, hash=digest)
+
+    def GetPages(self, request, context):
+        """Stream com as páginas pedidas, inteiras, para outro barrel recuperar.
+
+        Ignora os URLs que este barrel não tem e envia cada página uma só vez,
+        mesmo que o URL venha repetido no pedido. Tal como no ``ListPages``, as
+        páginas são copiadas com o lock e enviadas sem ele. Basta copiar a
+        referência de cada página: o ``StorePage`` nunca altera uma página
+        guardada, substitui-a por um dicionário novo.
+        """
+        with self.lock:
+            pages = [(url, self.pages[url]) for url in dict.fromkeys(request.urls) if url in self.pages]
+        for url, page in pages:
+            yield googol_pb2.PageData(url=url, title=page["title"], quote=page["quote"],
+                                      words=page["words"], links=page["links"])
+
 
 def register(gateway, barrel_id, address, ready):
     """Regista o barrel na Gateway. Devolve False se a Gateway não responder."""
