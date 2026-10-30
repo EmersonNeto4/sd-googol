@@ -103,8 +103,8 @@ O contrato gRPC, os testes de falhas e este relatório foram feitos em conjunto.
 
 | # | Teste | Como | Resultado esperado | Pass/Fail |
 |---|---|---|---|---|
-| T1 | Indexar URL do utilizador | Cliente indexa um URL e pesquisa uma palavra dessa página | A página aparece nos resultados | — |
-| T2 | Indexação iterativa | Indexar um URL e esperar | As páginas ligadas a partir dele também aparecem | — |
+| T1 | Indexar URL do utilizador | Cliente indexa um URL e pesquisa uma palavra dessa página | A página aparece nos resultados | Pass (30/10): site HTTP local, cliente real. A opção 1 indexa `inicio.html` e a pesquisa de uma palavra só dessa página devolve-a, com URL, título e citação |
+| T2 | Indexação iterativa | Indexar um URL e esperar | As páginas ligadas a partir dele também aparecem | Pass (30/10): site local em cadeia `inicio` → `segunda` → `terceira`. Só `inicio` foi pedido; as outras 2 aparecem na pesquisa, as ligações de `terceira` mostram `segunda` e os 2 barrels ficam com 4 páginas (com a seed) |
 | T3 | Pesquisa com vários termos | Pesquisar dois termos | Só páginas com os dois termos | Pass (29/10) |
 | T4 | Ordenação por relevância | Comparar o número de ligações dos resultados | Ordem decrescente de ligações recebidas | Pass (29/10) |
 | T5 | Ligações para uma página | Pedir as ligações de um resultado | Lista das páginas que apontam para ele | Pass (29/10) |
@@ -120,7 +120,7 @@ O contrato gRPC, os testes de falhas e este relatório foram feitos em conjunto.
 | T15 | Downloader falha a meio | Desligar um downloader durante uma página | O URL volta à fila e outro processa-o | Pass (30/10): servidor HTTP local que demora 5 s, `QUEUE_TIMEOUT=8`. O downloader 1 apanha o URL e é morto a meio do download; 8 s depois a Queue regista "timer expirou", entrega o URL ao downloader 2 e este indexa-o |
 | T16 | Gateway falha | Reiniciar a Gateway com um cliente ligado | O cliente faz retry e continua | Pass (29/10) |
 | T17 | Várias máquinas | Configuração da defesa em 2 máquinas | Tudo funciona entre máquinas | — |
-| T18 | Estado limpo | Apagar os dados e arrancar | Barrels e fila começam vazios | — |
+| T18 | Estado limpo | Apagar os dados e arrancar | Barrels e fila começam vazios | Pass (30/10): sem apagar, um reinício mantém as 4 páginas nos 2 barrels. Depois de apagar `googol/data/`: 0 páginas nos 2, a pesquisa antiga dá 0, a fila só tem a seed e o mesmo URL volta a poder ser indexado |
 | T19 | Testes unitários da Queue | `python -m pytest tests/test_queue.py`: 41 testes (prioridade, URLs já vistos, timers, `AckUrl`/`FailUrl`, limite de tentativas, 8 downloaders em paralelo com 300 URLs). A 30/10 os 6 casos do `normalize` passaram para o T21: ficam 35 | Todos passam; nenhum URL entregue duas vezes | Pass (29/10; 30/10) |
 | T20 | Barrel falha durante a indexação | Desligar o barrel 2 com um downloader a trabalhar | A Gateway tira-o da lista e a indexação continua no barrel 1, sem crashes | Pass (30/10): depois de o barrel 2 cair, o downloader indexou 4 páginas "em 1 barrel(s)"; o barrel 1 passou de 29 para 33 páginas. O `FailUrl` com um barrel que não confirma é coberto no T22 |
 | T21 | Testes unitários do parsing | `python -m pytest tests/test_parsing.py`: 46 testes (normalização de URLs, palavras e stopwords, NFC, título, citação, links, `<base href>`, link malformado, UTF-8 e ISO-8859-1, conteúdo estragado) | Todos passam | Pass (30/10) |
