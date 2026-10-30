@@ -283,10 +283,14 @@ class BarrelServicer(googol_pb2_grpc.BarrelServicer):
                                       words=page["words"], links=page["links"])
 
 
-def register(gateway, barrel_id, address, ready):
-    """Regista o barrel na Gateway. Devolve False se a Gateway não responder."""
+def register(gateway, barrel_id, address, rpc_timeout, ready):
+    """Regista o barrel na Gateway. Devolve False se a Gateway não responder.
+
+    O timeout impede que uma Gateway presa prenda o ciclo do barrel para sempre.
+    """
     try:
-        gateway.RegisterBarrel(googol_pb2.BarrelInfo(id=barrel_id, address=address, ready=ready))
+        gateway.RegisterBarrel(googol_pb2.BarrelInfo(id=barrel_id, address=address, ready=ready),
+                               timeout=rpc_timeout)
         return True
     except grpc.RpcError as e:
         print(f"Gateway não respondeu ao registo: {e.code()}")
@@ -352,7 +356,7 @@ def heartbeat(servicer, gateway, barrel_id, address, rpc_timeout, recovery_timeo
     if not recover(servicer, gateway, barrel_id, False, rpc_timeout, recovery_timeout):
         print("Comparação falhou: não me registo como pronto neste ciclo")
         return False
-    return register(gateway, barrel_id, address, ready=True)
+    return register(gateway, barrel_id, address, rpc_timeout, ready=True)
 
 
 def serve():
@@ -385,7 +389,7 @@ def serve():
         # 2. Recuperar de um barrel pronto as páginas em falta ou diferentes.
         #    Se falhar, repete as duas coisas: o registo outra vez para uma
         #    Gateway que reinicie entretanto voltar a conhecer este barrel.
-        while not (register(gateway, barrel_id, address, ready=False)
+        while not (register(gateway, barrel_id, address, rpc_timeout, ready=False)
                    and recover(servicer, gateway, barrel_id, True, rpc_timeout, recovery_timeout)):
             time.sleep(register_interval)
 
