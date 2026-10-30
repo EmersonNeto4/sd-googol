@@ -8,11 +8,16 @@ Os clientes só falam com a Gateway. Ela não guarda dados do índice:
 - os barrels registam-se aqui, e os downloaders pedem-lhe a lista deles;
 - envia as estatísticas aos clientes subscritos, só quando mudam.
 
+O único ficheiro da Gateway guarda as suas próprias estatísticas (top 10 e
+tempos médios), para não se perderem se ela reiniciar: mais ninguém as tem.
+
 Arranque, a partir de ``googol/``::
 
     python gateway.py
 """
 from concurrent import futures
+import json
+import os
 import sys
 import threading
 import time
@@ -29,15 +34,17 @@ import parsing
 class GatewayServicer(googol_pb2_grpc.GatewayServicer):
     """Implementação do serviço ``Gateway`` do ``googol.proto``."""
 
-    def __init__(self, queue_address, stopwords, rpc_timeout, status_interval):
+    def __init__(self, queue_address, stopwords, rpc_timeout, status_interval, data_file):
         """Prepara a Gateway.
 
         :param rpc_timeout: segundos até desistir de um pedido a um barrel ou à fila.
         :param status_interval: segundos entre verificações dos barrels.
+        :param data_file: ficheiro onde ficam guardadas as estatísticas.
         """
         self.stopwords = stopwords
         self.rpc_timeout = rpc_timeout
         self.status_interval = status_interval
+        self.data_file = data_file
         self.queue = googol_pb2_grpc.UrlQueueStub(grpc.insecure_channel(queue_address))
         # id do barrel -> {"address", "ready", "stub", "index_size"}
         self.barrels = {}
@@ -51,7 +58,44 @@ class GatewayServicer(googol_pb2_grpc.GatewayServicer):
         # Acorda os clientes subscritos quando as estatísticas podem ter mudado
         self.changed = threading.Condition()
 
+        self.load_stats()
         threading.Thread(target=self.check_barrels, daemon=True).start()
+
+    # ------------------------------------------------------------------
+    # Persistência das estatísticas
+    # ------------------------------------------------------------------
+
+    def load_stats(self):
+        """Carrega as estatísticas do ficheiro, se existir. Se não o conseguir ler, começa do zero."""
+        if not os.path.isfile(self.data_file):
+            print(f"Sem estatísticas em {self.data_file}: a Gateway começa do zero")
+            return
+        try:
+            with open(self.data_file, encoding="utf-8") as f:
+                stats = json.load(f)
+            self.searches = stats["searches"]
+            self.response_times = stats["response_times"]
+            print(f"Carregadas {len(self.searches)} pesquisas de {self.data_file}")
+        except (OSError, ValueError, KeyError) as e:
+            print(f"Não consegui ler {self.data_file} ({e}): a Gateway começa do zero")
+
+    def save_stats(self):
+        """Grava as estatísticas. Chamar com o lock.
+
+        Como no barrel, escreve primeiro num ficheiro temporário e só depois o
+        troca pelo verdadeiro: se a Gateway morrer a meio, o ficheiro antigo
+        continua inteiro. Se a gravação falhar, só avisa: uma pesquisa que já
+        tem resposta não pode falhar por causa das estatísticas.
+        """
+        tmp_file = self.data_file + ".tmp"
+        try:
+            os.makedirs(os.path.dirname(self.data_file), exist_ok=True)
+            with open(tmp_file, "w", encoding="utf-8") as f:
+                json.dump({"searches": self.searches, "response_times": self.response_times},
+                          f, ensure_ascii=False)
+            os.replace(tmp_file, self.data_file)
+        except OSError as e:
+            print(f"Não consegui gravar as estatísticas em {self.data_file}: {e}")
 
     # ------------------------------------------------------------------
     # Barrels
@@ -157,6 +201,7 @@ class GatewayServicer(googol_pb2_grpc.GatewayServicer):
             times = self.response_times.setdefault(barrel_id, [0.0, 0])
             times[0] += seconds
             times[1] += 1
+            self.save_stats()
         self.notify_change()
         return response
 
@@ -252,7 +297,8 @@ def serve():
     # estiver aberto (como o takeNext bloqueante na ficha 3): com poucas threads,
     # alguns clientes subscritos chegavam para a Gateway deixar de responder.
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=20))
-    servicer = GatewayServicer(config.address(cfg, "queue"), stopwords, rpc_timeout, status_interval)
+    servicer = GatewayServicer(config.address(cfg, "queue"), stopwords, rpc_timeout, status_interval,
+                               config.get(cfg, "GATEWAY_DATA"))
     googol_pb2_grpc.add_GatewayServicer_to_server(servicer, server)
     server.add_insecure_port(f"0.0.0.0:{port}")
     server.start()
