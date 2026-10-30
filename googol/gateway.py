@@ -13,6 +13,7 @@ Arranque, a partir de ``googol/``::
     python gateway.py
 """
 from concurrent import futures
+import sys
 import threading
 import time
 
@@ -22,6 +23,7 @@ from google.protobuf import empty_pb2
 import config
 import googol_pb2
 import googol_pb2_grpc
+import parsing
 
 # Segundos até desistir de um pedido a um barrel ou à fila
 RPC_TIMEOUT = 5
@@ -32,7 +34,8 @@ STATUS_INTERVAL = 2
 class GatewayServicer(googol_pb2_grpc.GatewayServicer):
     """Implementação do serviço ``Gateway`` do ``googol.proto``."""
 
-    def __init__(self, queue_address):
+    def __init__(self, queue_address, stopwords):
+        self.stopwords = stopwords
         self.queue = googol_pb2_grpc.UrlQueueStub(grpc.insecure_channel(queue_address))
         # id do barrel -> {"address", "ready", "stub", "index_size"}
         self.barrels = {}
@@ -128,8 +131,18 @@ class GatewayServicer(googol_pb2_grpc.GatewayServicer):
         return empty_pb2.Empty()
 
     def Search(self, request, context):
-        """Pesquisa num barrel pronto e regista a pesquisa e o tempo de resposta para as estatísticas."""
-        answer = self.call_barrels("Search", request)
+        """Pesquisa num barrel pronto e regista a pesquisa e o tempo de resposta para as estatísticas.
+
+        Os termos passam pelo mesmo ``tokenize`` das páginas. Sem isto, um termo
+        que nunca entra no índice (ex.: a stopword "de" ou "coimbra," com a
+        vírgula) deixava o AND vazio.
+        """
+        terms = parsing.tokenize(" ".join(request.terms), self.stopwords)
+        if not terms:
+            # Só stopwords ou pontuação: não há nada para procurar nem para o top 10
+            return googol_pb2.SearchResponse()
+
+        answer = self.call_barrels("Search", googol_pb2.SearchRequest(terms=terms, page=request.page))
         if answer is None:
             context.abort(grpc.StatusCode.UNAVAILABLE, "Nenhum barrel disponível")
         barrel_id, response, seconds = answer
@@ -137,7 +150,7 @@ class GatewayServicer(googol_pb2_grpc.GatewayServicer):
         with self.lock:
             # Só a primeira página conta para o top 10: ver a página 2 não é uma pesquisa nova
             if request.page == 0:
-                query = " ".join(request.terms).lower()
+                query = " ".join(terms)
                 self.searches[query] = self.searches.get(query, 0) + 1
             times = self.response_times.setdefault(barrel_id, [0.0, 0])
             times[0] += seconds
@@ -223,12 +236,16 @@ def serve():
     """Arranca o servidor da Gateway."""
     cfg = config.load_config()
     port = config.get(cfg, "GATEWAY_PORT")
+    try:
+        stopwords = parsing.load_stopwords()
+    except OSError as e:
+        sys.exit(f"Erro: não consegui ler as stopwords: {e}")
 
     # Cada cliente subscrito às estatísticas ocupa uma thread enquanto o stream
     # estiver aberto (como o takeNext bloqueante na ficha 3): com poucas threads,
     # alguns clientes subscritos chegavam para a Gateway deixar de responder.
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=20))
-    googol_pb2_grpc.add_GatewayServicer_to_server(GatewayServicer(config.address(cfg, "queue")), server)
+    googol_pb2_grpc.add_GatewayServicer_to_server(GatewayServicer(config.address(cfg, "queue"), stopwords), server)
     server.add_insecure_port(f"0.0.0.0:{port}")
     server.start()
     print(f"Gateway a escutar na porta {port}")

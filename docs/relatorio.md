@@ -62,7 +62,7 @@ O contrato tem três serviços:
 | `Barrel` | `StorePage`, `Search`, `GetBacklinks`, `GetStatus`, `ListPages` (stream), `GetPages` (stream) | Downloaders, Gateway, outros barrels |
 | `UrlQueue` | `PutUrls`, `TakeUrl`, `AckUrl`, `FailUrl` | Gateway, downloaders |
 
-**Pesquisa:** devolve as páginas que contêm todos os termos, ordenadas pelo número de ligações recebidas, 10 por página. A página pedida vai em cada pedido (sem estado no servidor), por isso qualquer barrel responde a qualquer página.
+**Pesquisa:** a Gateway passa os termos pelo mesmo `tokenize` das páginas, porque um termo que não esteja no índice (uma stopword, "coimbra," com a vírgula) anularia o AND. Devolve as páginas que contêm todos os termos, ordenadas pelo número de ligações recebidas, 10 por página. A página pedida vai em cada pedido (sem estado no servidor), por isso qualquer barrel responde a qualquer página.
 
 **Estatísticas em tempo real:** o cliente chama `SubscribeStats` uma vez e o stream fica aberto. A Gateway só envia uma mensagem quando algo muda: top 10 das pesquisas, barrels ativos com o tamanho do índice e tempo médio de resposta de cada um, em décimas de segundo. É o equivalente gRPC de um callback RMI, e cancelar o stream termina a subscrição.
 
@@ -125,6 +125,7 @@ O contrato gRPC, os testes de falhas e este relatório foram feitos em conjunto.
 | T20 | Barrel falha durante a indexação | Desligar o barrel 2 com um downloader a trabalhar | A Gateway tira-o da lista e a indexação continua no barrel 1, sem crashes | Pass (30/10): depois de o barrel 2 cair, o downloader indexou 4 páginas "em 1 barrel(s)"; o barrel 1 passou de 29 para 33 páginas. O `FailUrl` com um barrel que não confirma é coberto no T22 |
 | T21 | Testes unitários do parsing | `python -m pytest tests/test_parsing.py`: 46 testes (normalização de URLs, palavras e stopwords, NFC, título, citação, links, `<base href>`, link malformado, UTF-8 e ISO-8859-1, conteúdo estragado) | Todos passam | Pass (30/10) |
 | T22 | Testes unitários dos downloaders | `python -m pytest tests/test_downloader.py`: 36 testes com uma Queue verdadeira e uma Gateway e barrels falsos por gRPC (erros HTTP e de rede, PDF, Queue e Gateway em baixo, sem barrels, multicast para 2 barrels, barrel que falha e recupera, barrel que nunca confirma, barrel em baixo, repetição idempotente) | Todos passam; o Ack só acontece com a página em todos os barrels | Pass (30/10) |
+| T23 | Termos da pesquisa limpos como o índice | Pesquisar pela Gateway `universidade de coimbra`, `Coimbra,`, `informática` em NFD, `de the` e `...` | Os 3 primeiros encontram a página; os 2 últimos dão 0 resultados e não entram no top 10 | Pass (30/10) |
 
 ## 6. Limitações conhecidas
 

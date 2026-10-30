@@ -123,7 +123,8 @@ class BarrelServicer(googol_pb2_grpc.BarrelServicer):
 
     def Search(self, request, context):
         """Páginas que têm TODOS os termos (interseção), ordenadas por backlinks, 10 de cada vez."""
-        terms = [term.lower() for term in request.terms]
+        # Os termos já vêm limpos da Gateway, com o mesmo tokenize das páginas
+        terms = list(request.terms)
         with self.lock:
             if not terms:
                 urls = set()
