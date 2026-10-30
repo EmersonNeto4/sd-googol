@@ -41,7 +41,7 @@ flowchart LR
 ```
 
 - **Cliente:** interface de linha de comandos. Fala apenas com a Gateway.
-- **Gateway:** ponto de entrada do sistema. Não guarda dados do índice: para cada pesquisa escolhe um barrel pronto e, se ele falhar, repete o pedido noutro. Mantém o registo dos barrels, que se registam ao arrancar: um barrel novo aparece sem mudar a configuração dos outros. Envia as estatísticas aos clientes.
+- **Gateway:** ponto de entrada do sistema. Não guarda dados do índice, só as suas estatísticas (top 10 e tempos médios), num ficheiro próprio. Para cada pesquisa escolhe um barrel pronto e, se ele falhar, repete o pedido noutro. Mantém o registo dos barrels, que se registam ao arrancar: um barrel novo aparece sem mudar a configuração dos outros. Envia as estatísticas aos clientes.
 - **UrlQueue:** processo separado com duas filas, "por processar" e "em processamento" (com timer). Os URLs pedidos pelo cliente entram no início da fila, e os URLs já vistos são ignorados, para a mesma página não ser indexada vezes sem fim. O `TakeUrl` passa o URL de uma fila para a outra sob o mesmo lock, por isso cada URL está com um só downloader, e não bloqueia: com a fila vazia devolve um URL vazio. Um URL que falha (`FailUrl`) ou cujo timer expira volta à fila, os pedidos do cliente ao início e os outros ao fim, até `QUEUE_MAX_RETRIES` vezes; depois a Queue desiste dele. Os timers são verificados em cada `TakeUrl`, sem uma thread própria. Por ser um processo à parte, pode ser reiniciada ou mudada de máquina sem mexer nos outros componentes.
 - **Downloaders:** vários em paralelo, um processo por downloader (`python downloader.py` várias vezes), cada um com um URL de cada vez. Antes de pedir trabalho, confirmam na Gateway que há barrels, para não gastar as tentativas dos URLs. Cada um retira um URL da fila (cada URL é entregue a um só downloader), descarrega-o com `stream=True` (uma página que não é HTML é confirmada sem ser descarregada nem indexada) e analisa-o com o BeautifulSoup: título (`<title>`, ou o URL), citação (`meta description`, ou o primeiro parágrafo, cortada em ~200 caracteres), palavras e links absolutos. As palavras ficam em minúsculas, com acentos, sem pontuação, sem palavras de 1 letra e sem stopwords, que vêm das listas do stopwords-iso em português e inglês. Depois envia a página a todos os barrels (secção 3), devolve à fila os links encontrados e confirma o URL. Um erro no download (HTTP 4xx/5xx, timeout, rede) devolve o URL à fila.
 - **Barrels:** réplicas idênticas do índice, cada uma com a sua persistência. Guardam as páginas (URL, título, citação, palavras, links) e derivam delas o índice invertido e as ligações recebidas por cada página.
@@ -72,7 +72,7 @@ O contrato tem três serviços:
 - *Queue ou Gateway em baixo, vistas pelo downloader:* o downloader espera `DOWNLOADER_IDLE_WAIT` e volta a tentar, sem terminar, e avisa no log só quando o serviço cai e quando volta. Se a Queue cair a meio de um URL, o timer dela devolve-o à fila quando voltar.
 - *Barrel falha durante a indexação:* ver a secção 3.
 - *Barrel morto e reiniciado, ou retirado da lista sem morrer (ex.: congelado):* recupera as páginas que perdeu antes de voltar a responder a pesquisas (secção 3, T11 e T23).
-- *Gateway falha:* o cliente repete o pedido até a Gateway voltar. Cada barrel repete o `RegisterBarrel` de 5 em 5 segundos, por isso uma Gateway que reinicia volta a conhecer os barrels sozinha, sem guardar nada em disco.
+- *Gateway falha:* o cliente repete o pedido até a Gateway voltar. Cada barrel repete o `RegisterBarrel` de 5 em 5 segundos, por isso uma Gateway que reinicia volta a conhecer os barrels sozinha, sem guardar o registo em disco. O top 10 e os tempos médios estão num ficheiro da Gateway, por isso o cliente continua a vê-los depois de ela reiniciar (T27).
 
 ## 3. Replicação e multicast fiável
 
@@ -134,6 +134,7 @@ O contrato gRPC, os testes de falhas e este relatório foram feitos em conjunto.
 | T24 | Testes unitários do barrel (recuperação) | `python -m pytest tests/test_barrel.py`: 35 testes (hash, `ListPages`/`GetPages` por gRPC, `sync_from`, `recover`, `heartbeat`, versão nova pelo multicast a meio da recuperação, origem que cai a meio) | Todos passam | Pass (30/10) |
 | T25 | Termos da pesquisa limpos como o índice | Pesquisar pela Gateway `universidade de coimbra`, `Coimbra,`, `informática` em NFD, `de the` e `...` | Os 3 primeiros encontram a página; os 2 últimos dão 0 resultados e não entram no top 10 | Pass (30/10) |
 | T26 | Gateway presa no registo do barrel | Barrel real contra uma Gateway de teste que responde ao `GetBarrels` e nunca ao `RegisterBarrel`, com o ciclo de 1 s | O ciclo do barrel continua a andar | Pass (30/10): sem timeout, ficou preso ao fim de 2 ciclos; com timeout, continua e regista cada falha |
+| T27 | Estatísticas sobrevivem a um crash da Gateway | Matar a Gateway com `SIGKILL` com um cliente a ver as estatísticas, e voltar a arrancá-la. Repetir com o ficheiro inválido, com um caminho onde não dá para gravar e depois de apagar `googol/data/` | O cliente volta a ver o mesmo top 10 e os mesmos tempos médios. Nos outros casos, nenhuma exceção e a pesquisa continua a responder | Pass (30/10): top 10 e tempos médios iguais depois do crash, e uma pesquisa nova soma aos anteriores. Com o ficheiro inválido começa do zero; sem gravar, avisa no log; depois de apagar, o top 10 fica vazio |
 
 ## 6. Limitações conhecidas
 
@@ -141,7 +142,6 @@ O contrato gRPC, os testes de falhas e este relatório foram feitos em conjunto.
 
 [RASCUNHO]
 
-- O top 10 das pesquisas está só em memória na Gateway e perde-se se ela reiniciar.
 - A UrlQueue não é replicada: enquanto está em baixo, a indexação para, mas as pesquisas continuam. O seu estado é só em memória: se reiniciar, a fila recomeça pelo `QUEUE_SEED` (as páginas já indexadas continuam nos barrels).
 - Os URLs já vistos não são revisitados: uma página que muda só é atualizada se o utilizador pedir para a indexar outra vez.
 - Na recuperação, a lista de páginas (URL e hash) é enviada inteira, e cada barrel pronto recebe-a de 5 em 5 s na comparação periódica, por isso o custo cresce com o tamanho do índice.
