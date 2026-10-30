@@ -14,7 +14,7 @@ from google.protobuf import empty_pb2
 
 import googol_pb2
 import googol_pb2_grpc
-from queue_server import UrlQueueServicer, normalize
+from queue_server import UrlQueueServicer
 
 SEED = "https://www.uc.pt/"
 MAX_RETRIES = 3
@@ -104,18 +104,6 @@ def test_duplicados_no_mesmo_pedido_entram_uma_vez(queue):
     put(queue, ["https://a.pt/", "https://a.pt/"])
     put(queue, ["https://p.pt/", "https://p.pt/"], priority=True)
     assert list(queue.pending) == ["https://p.pt/", "https://a.pt/"]
-
-
-@pytest.mark.parametrize("raw, expected", [
-    ("https://a.pt/pagina#secao", "https://a.pt/pagina"),
-    ("  https://a.pt/  ", "https://a.pt/"),
-    ("http://a.pt/", "http://a.pt/"),
-    ("mailto:alguem@uc.pt", None),
-    ("javascript:void(0)", None),
-    ("", None),
-])
-def test_normalize(raw, expected):
-    assert normalize(raw) == expected
 
 
 def test_fragmentos_da_mesma_pagina_sao_um_so_url(queue):

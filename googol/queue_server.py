@@ -23,12 +23,12 @@ import threading
 import time
 from collections import deque
 from concurrent import futures
-from urllib.parse import urldefrag
 
 import grpc
 from google.protobuf import empty_pb2
 
 import config
+from parsing import normalize_url
 
 try:
     import googol_pb2
@@ -37,16 +37,6 @@ except ImportError:
     sys.exit("Erro: falta o código gRPC gerado. Ver o README, secção 'Gerar o código gRPC'.")
 
 log = logging.getLogger("queue")
-
-
-def normalize(url):
-    """Normaliza um URL para não haver duplicados por diferenças irrelevantes.
-
-    Tira os espaços e o fragmento (``#...``), que aponta para uma parte da mesma
-    página. Devolve ``None`` se o URL não for http(s) (ex.: ``mailto:``).
-    """
-    url = urldefrag(url.strip()).url
-    return url if url.startswith(("http://", "https://")) else None
 
 
 class UrlQueueServicer(googol_pb2_grpc.UrlQueueServicer):
@@ -100,7 +90,7 @@ class UrlQueueServicer(googol_pb2_grpc.UrlQueueServicer):
         """
         added = []
         for raw in urls:
-            url = normalize(raw)
+            url = normalize_url(raw)
             if url is None or url in self.in_progress or url in added:
                 continue
             if priority:
@@ -213,7 +203,7 @@ class UrlQueueServicer(googol_pb2_grpc.UrlQueueServicer):
         tinha expirado e o URL voltou à fila, tira-o também de lá: a página já
         foi enviada aos barrels e não precisa de ser processada outra vez.
         """
-        url = normalize(request.url)
+        url = normalize_url(request.url)
         with self.lock:
             self.in_progress.pop(url, None)
             self.failures.pop(url, None)
@@ -231,7 +221,7 @@ class UrlQueueServicer(googol_pb2_grpc.UrlQueueServicer):
         os outros ao fim. Conta como uma falha para o limite
         ``QUEUE_MAX_RETRIES`` (ver ``_fail``).
         """
-        url = normalize(request.url)
+        url = normalize_url(request.url)
         with self.lock:
             self._fail(url, "download falhou")
         return empty_pb2.Empty()
