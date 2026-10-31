@@ -43,16 +43,17 @@ def call(rpc, request):
     """Chama um método da Gateway e, se falhar, repete o pedido (retry).
 
     ``rpc`` é o método do stub, ex.: ``call(gateway.IndexUrl, pedido)``.
-    Devolve a resposta, ou ``None`` se a Gateway não responder em nenhuma tentativa.
+    Devolve a resposta, ou ``None`` se o pedido falhar em todas as tentativas.
     Assim nenhum ``grpc.RpcError`` chega ao utilizador como um crash.
     """
     for attempt in range(1, RETRIES + 1):
         try:
             return rpc(request, timeout=RPC_TIMEOUT)
         except grpc.RpcError as e:
-            print(f"Gateway indisponível ({e.code().name}): tentativa {attempt} de {RETRIES}")
+            # e.details() diz o motivo: a fila ou os barrels em baixo, ou a Gateway sem responder
+            print(f"O pedido falhou ({e.details()}): tentativa {attempt} de {RETRIES}")
             time.sleep(RETRY_WAIT)
-    print("A Gateway não respondeu. Tente outra vez mais tarde.")
+    print("O pedido não foi concluído. Tente outra vez mais tarde.")
     return None
 
 
