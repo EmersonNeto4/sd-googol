@@ -123,11 +123,11 @@ class BarrelServicer(googol_pb2_grpc.BarrelServicer):
             self.backlinks[link].discard(url)
 
     # ------------------------------------------------------------------
-    # Recuperação: copiar de outro barrel o que falta neste
+    # Recuperação: pedir a outro barrel o que falta neste
     # ------------------------------------------------------------------
 
     def sync_from(self, stub, include_changed, timeout):
-        """Compara este barrel com outro e copia de lá as páginas que faltam aqui.
+        """Compara este barrel com outro e pede-lhe as páginas que faltam aqui.
 
         1. ``ListPages`` do outro barrel (URL e hash) comparado com os hashes deste;
         2. ``GetPages`` das páginas em falta e, se ``include_changed``, também
@@ -144,7 +144,7 @@ class BarrelServicer(googol_pb2_grpc.BarrelServicer):
         :param include_changed: ``True`` no arranque; ``False`` na comparação
             periódica, onde nenhum dos dois sabe qual é a versão mais recente.
         :param timeout: segundos até desistir de cada stream (``BARREL_RECOVERY_TIMEOUT``).
-        :return: número de páginas copiadas.
+        :return: número de páginas recebidas.
         """
         theirs = {d.url: d.hash for d in stub.ListPages(empty_pb2.Empty(), timeout=timeout)}
         with self.lock:
@@ -154,16 +154,16 @@ class BarrelServicer(googol_pb2_grpc.BarrelServicer):
         if not wanted:
             return 0
 
-        copied = 0
+        received = 0
         try:
             for data in stub.GetPages(googol_pb2.UrlList(urls=wanted), timeout=timeout):
                 if self._apply(data, mine.get(data.url)):
-                    copied += 1
+                    received += 1
         finally:
-            if copied:
+            if received:
                 with self.lock:
                     self.save()
-        return copied
+        return received
 
     def _apply(self, data, expected_hash):
         """Guarda uma página recebida na recuperação, se continuar a fazer falta.
@@ -302,13 +302,13 @@ def recover(servicer, gateway, barrel_id, startup, rpc_timeout, recovery_timeout
 
     Os candidatos são os barrels prontos da Gateway, tirando este, por ordem de
     id; se um falhar, tenta o seguinte. Se não houver nenhum pronto (o primeiro
-    barrel a arrancar, ou todos reiniciados ao mesmo tempo), não há de onde
-    copiar e devolve ``True``: se esperasse, os barrels ficavam todos à espera
+    barrel a arrancar, ou todos reiniciados ao mesmo tempo), não há a quem
+    pedir e devolve ``True``: se esperasse, os barrels ficavam todos à espera
     uns dos outros para sempre. Devolve ``False`` se a Gateway não responder ou
     se todos os candidatos falharem.
 
-    :param startup: ``True`` no arranque: copia também as páginas com hash
-        diferente e avisa quando não há de onde copiar. ``False`` no ciclo de
+    :param startup: ``True`` no arranque: pede também as páginas com hash
+        diferente e avisa quando não há a quem pedir. ``False`` no ciclo de
         ``BARREL_REGISTER_INTERVAL`` segundos: só as páginas em falta, e sem mensagens
         quando está tudo igual.
     :param rpc_timeout: segundos até desistir do ``GetBarrels`` (``BARREL_RPC_TIMEOUT``).
@@ -328,13 +328,13 @@ def recover(servicer, gateway, barrel_id, startup, rpc_timeout, recovery_timeout
     for source in sources:
         with grpc.insecure_channel(source.address) as channel:
             try:
-                copied = servicer.sync_from(googol_pb2_grpc.BarrelStub(channel), startup,
-                                            recovery_timeout)
+                received = servicer.sync_from(googol_pb2_grpc.BarrelStub(channel), startup,
+                                              recovery_timeout)
             except grpc.RpcError as e:
                 print(f"Recuperação: o barrel {source.id} falhou ({e.code()}), a tentar o seguinte")
                 continue
-        if copied:
-            print(f"Recuperação: {copied} página(s) copiada(s) do barrel {source.id}")
+        if received:
+            print(f"Recuperação: {received} página(s) recebida(s) do barrel {source.id}")
         return True
     return False
 
@@ -343,7 +343,7 @@ def heartbeat(servicer, gateway, barrel_id, address, rpc_timeout, recovery_timeo
     """Uma volta do ciclo de ``BARREL_REGISTER_INTERVAL`` segundos de um barrel pronto.
 
     Antes de cada ``RegisterBarrel(ready=True)``, compara-se com um barrel pronto
-    e copia as páginas em falta. Se a Gateway o tirou da lista (ex.: não
+    e pede-lhe as páginas em falta. Se a Gateway o tirou da lista (ex.: não
     respondeu ao ``GetStatus`` durante uns segundos), perdeu as páginas enviadas
     entretanto, e só volta à lista por este registo: assim volta já com elas.
 
@@ -394,7 +394,7 @@ def serve():
             time.sleep(register_interval)
 
         # 3. Pronto. Repetir o registo para sempre: se a Gateway reiniciar, volta
-        #    a conhecer este barrel. Antes de cada registo, copia as páginas em
+        #    a conhecer este barrel. Antes de cada registo, pede as páginas em
         #    falta, para um barrel que a Gateway tirou da lista voltar completo.
         while True:
             heartbeat(servicer, gateway, barrel_id, address, rpc_timeout, recovery_timeout)
