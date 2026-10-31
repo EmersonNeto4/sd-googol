@@ -1,6 +1,6 @@
 # Plano de trabalho — Meta 1
 
-**Entrega:** sábado, 31/10/2026, no InforEstudante (ZIP com código, relatório e README)
+**Entrega:** domingo, 01/11/2026, até às 23:59, no InforEstudante (ZIP com código, relatório e README)
 **Grupo:** Emerson Neto · Gonçalo Bento (grupo de 2: stopwords a partir de lista da net, sem aprendizagem distribuída)
 
 ---
@@ -30,7 +30,8 @@ Segue a 1.ª opção do enunciado (secção 5.3). A defesa é **individual**: ca
 | **Qua 28** | **Integração:** juntar tudo em `dev`, testar ponta a ponta com 2 barrels e 2 downloaders | | Pesquisa funciona de ponta a ponta |
 | **Qui 29** | Multicast fiável (ACK + retry) e recuperação de um barrel que volta | Estatísticas por subscrição (stream gRPC), tempos por barrel, failover na pesquisa | Todas as funcionalidades feitas |
 | **Sex 30** | **Juntos:** testes de falhas (tabela pass/fail) · relatório (≤1200 palavras) · README de execução | | Versão candidata em `dev` |
-| **Sáb 31** | **Juntos:** correções · merge de `dev` para `main` · criar o ZIP a partir de `main` · testar o ZIP numa pasta limpa seguindo só o README · **entregar** | | Entregue |
+| **Sáb 31** | **Juntos:** correções · relatório final | | Relatório escrito |
+| **Dom 1** | **Juntos:** teste em 2 máquinas (T17) · merge de `dev` para `main` · criar o ZIP a partir de `main` · testar o ZIP numa pasta limpa seguindo só o README · **entregar até às 23:59** | | Entregue |
 
 **Ponto de controlo:** no fim de cada dia, mensagem curta no chat com o que ficou feito, o que falta e se há algum bloqueio.
 
