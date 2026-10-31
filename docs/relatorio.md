@@ -70,6 +70,7 @@ O contrato tem três serviços:
 - *Barrel falha a meio de uma pesquisa:* a Gateway recebe `grpc.RpcError` e repete o pedido noutro barrel pronto.
 - *Downloader falha a meio:* o URL fica em "em processamento" até o timer expirar e volta à fila, sendo processado por outro downloader (T15). Se o downloader detetar o erro (ex.: falha no download), chama `FailUrl` e o URL volta logo. Ao fim de `QUEUE_MAX_RETRIES` regressos, a Queue desiste do URL, para um site em baixo não andar às voltas na fila para sempre.
 - *Queue ou Gateway em baixo, vistas pelo downloader:* o downloader espera `DOWNLOADER_IDLE_WAIT` e volta a tentar, sem terminar, e avisa no log só quando o serviço cai e quando volta. Se a Queue cair a meio de um URL, o timer dela devolve-o à fila quando voltar.
+- *Queue em baixo, vista pelo cliente:* no `IndexUrl`, a Gateway apanha o `grpc.RpcError` e devolve `UNAVAILABLE`. O cliente repete o pedido e, se continuar a falhar, avisa e volta ao menu. Se a Queue voltar entretanto, o URL entra no início da fila. As pesquisas não dependem da Queue e continuam a funcionar (T28).
 - *Barrel falha durante a indexação:* ver a secção 3.
 - *Barrel morto e reiniciado, ou retirado da lista sem morrer (ex.: congelado):* recupera as páginas que perdeu antes de voltar a responder a pesquisas (secção 3, T11 e T23).
 - *Gateway falha:* o cliente repete o pedido até a Gateway voltar. Cada barrel repete o `RegisterBarrel` de 5 em 5 segundos, por isso uma Gateway que reinicia volta a conhecer os barrels sozinha, sem guardar nada em disco.
@@ -134,6 +135,8 @@ O contrato gRPC, os testes de falhas e este relatório foram feitos em conjunto.
 | T24 | Testes unitários do barrel (recuperação) | `python -m pytest tests/test_barrel.py`: 35 testes (hash, `ListPages`/`GetPages` por gRPC, `sync_from`, `recover`, `heartbeat`, versão nova pelo multicast a meio da recuperação, origem que cai a meio) | Todos passam | Pass (30/10) |
 | T25 | Termos da pesquisa limpos como o índice | Pesquisar pela Gateway `universidade de coimbra`, `Coimbra,`, `informática` em NFD, `de the` e `...` | Os 3 primeiros encontram a página; os 2 últimos dão 0 resultados e não entram no top 10 | Pass (30/10) |
 | T26 | Gateway presa no registo do barrel | Barrel real contra uma Gateway de teste que responde ao `GetBarrels` e nunca ao `RegisterBarrel`, com o ciclo de 1 s | O ciclo do barrel continua a andar | Pass (30/10): sem timeout, ficou preso ao fim de 2 ciclos; com timeout, continua e regista cada falha |
+| T27 | Barrel novo sincroniza-se | Com 2 barrels a correr, arrancar um 3.º sem ficheiro de dados | Copia todas as páginas antes de ficar pronto e responde como os outros | Pass (30/10): o barrel 3 começou vazio e copiou 30 páginas do barrel 1; a pesquisa e as ligações deram os mesmos resultados |
+| T28 | Queue falha com um cliente a indexar | Gateway, barrel e cliente reais: Queue desligada, Queue que volta durante as tentativas, e Queue congelada (`SIGSTOP`), com `GATEWAY_RPC_TIMEOUT=2`, `CLIENT_RPC_TIMEOUT=3` e `CLIENT_RETRIES=4` | O cliente repete e avisa, sem crash; a Gateway continua a funcionar; quando a Queue volta, o URL entra no início da fila | Pass (31/10): desligada, 4 tentativas, aviso e volta ao menu, com a pesquisa a responder; ao voltar, entrou à 4.ª tentativa e saiu da fila antes da seed; congelada, a Gateway deu `DEADLINE_EXCEEDED` e o cliente avisou |
 
 ## 6. Limitações conhecidas
 
@@ -141,7 +144,7 @@ O contrato gRPC, os testes de falhas e este relatório foram feitos em conjunto.
 
 [RASCUNHO]
 
-- O top 10 das pesquisas está só em memória na Gateway e perde-se se ela reiniciar.
+- O top 10 das pesquisas e os tempos médios de resposta estão só em memória na Gateway e perdem-se se ela reiniciar. O professor indicou que só os barrels guardam dados em disco, e que persistir estes valores através deles seria, no máximo, um extra.
 - A UrlQueue não é replicada: enquanto está em baixo, a indexação para, mas as pesquisas continuam. O seu estado é só em memória: se reiniciar, a fila recomeça pelo `QUEUE_SEED` (as páginas já indexadas continuam nos barrels).
 - Os URLs já vistos não são revisitados: uma página que muda só é atualizada se o utilizador pedir para a indexar outra vez.
 - Na recuperação, a lista de páginas (URL e hash) é enviada inteira, e cada barrel pronto recebe-a de 5 em 5 s na comparação periódica, por isso o custo cresce com o tamanho do índice.
