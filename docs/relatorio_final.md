@@ -79,7 +79,7 @@ Seguimos a primeira divisão proposta no enunciado. O **Emerson Neto** fez a Url
 | T14 | Cada URL num só downloader | Pass |
 | T15 | Downloader falha a meio | Pass |
 | T16 | Gateway falha, cliente faz retry | Pass |
-| T17 | Várias máquinas | Por fazer |
+| T17 | Várias máquinas (Windows e macOS, por VPN) | Pass |
 | T18 | Apagar os dados e arrancar limpo | Pass |
 | T19 | Unitários da Queue (35) | Pass |
 | T20 | Barrel falha durante a indexação | Pass |
