@@ -20,10 +20,11 @@ Implementação em **Python + gRPC**.
 Requer Python 3.10+.
 
 ```bash
-python -m venv .venv
 # Windows
+python -m venv .venv
 .venv\Scripts\activate
-# Linux / macOS
+# Linux / macOS (o comando é python3; depois de ativar o .venv, python também funciona)
+python3 -m venv .venv
 source .venv/bin/activate
 
 pip install -r requirements.txt

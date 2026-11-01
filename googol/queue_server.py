@@ -1,9 +1,11 @@
 """UrlQueue do Googol: a fila de URLs que os downloaders vão processar.
 
-Tem duas filas (decisões em ``docs/defesa.md``):
+Guarda os URLs em duas estruturas:
 
-* **por processar**: URLs à espera de um downloader, por ordem;
-* **em processamento**: URLs já entregues a um downloader, cada um com um timer.
+* **por processar**: uma fila (``deque``) com os URLs à espera de um downloader, por ordem;
+* **em processamento**: um dicionário com os URLs já entregues a um downloader e o
+  instante em que o timer de cada um expira. É um dicionário, e não uma fila, porque
+  os ``AckUrl`` e ``FailUrl`` chegam por qualquer ordem.
 
 Ciclo de vida de um URL::
 
