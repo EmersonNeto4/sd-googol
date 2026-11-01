@@ -12,8 +12,7 @@ Implementação em **Python + gRPC**.
 ├── googol/            # Código do projeto (Gateway, Barrels, Downloaders, Queue, Cliente), ver googol/README.md
 ├── tests/             # Testes unitários (pytest)
 ├── requirements.txt
-├── RELATORIO.md                  # Relatório da Meta 1
-└── Relatorio_Googol_Meta_1.pdf   # O mesmo relatório em PDF
+└── RELATORIO.md       # Relatório da Meta 1
 ```
 
 ## Instalação
@@ -100,4 +99,4 @@ Os testes não precisam de nenhum componente a correr. Mais detalhes em [tests/R
 
 ## Documentação
 
-O relatório da Meta 1 é o [RELATORIO.md](RELATORIO.md), também em PDF (`Relatorio_Googol_Meta_1.pdf`, na raiz do ZIP de entrega). No repositório Git há também a pasta `docs/` (rascunho do relatório, decisões, plano de trabalho) e a `ficha3/` (Ficha 3 resolvida, base do projeto), que não fazem parte da entrega.
+O relatório da Meta 1 é o [RELATORIO.md](RELATORIO.md). No repositório Git há também a pasta `docs/` (rascunho do relatório, decisões, plano de trabalho) e a `ficha3/` (Ficha 3 resolvida, base do projeto), que não fazem parte da entrega.
