@@ -1,6 +1,6 @@
 # Googol — código do projeto
 
-Estrutura (ver [../docs/WORKFLOW.md](../docs/WORKFLOW.md)). Os ficheiros marcados com *por fazer* ainda não existem.
+Estrutura do código. A instalação e o arranque estão no [README principal](../README.md).
 
 ```text
 googol/
@@ -15,7 +15,7 @@ googol/
 ├── downloader.py         # download, parsing, multicast fiável para todos os barrels
 ├── barrel.py             # índice invertido, páginas, backlinks, persistência, recuperação a partir de outro barrel
 ├── gateway.py            # entrada dos clientes, registo dos barrels, failover, estatísticas
-└── client.py             # por fazer: UI de linha de comandos
+└── client.py             # interface de linha de comandos, fala só com a Gateway
 ```
 
 Todos os componentes correm a partir desta pasta, por exemplo `python barrel.py config/barrel1.env`.
