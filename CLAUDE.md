@@ -1,7 +1,7 @@
 # Googol: regras do projeto
 
 Motor de pesquisa distribuído em **Python + gRPC**: Sistemas Distribuídos 2026/27, Meta 1.
-Grupo de 2: Emerson Neto · Gonçalo Bento. **Entrega: sábado, 31/10/2026.**
+Grupo de 2: Emerson Neto · Gonçalo Bento. **Entrega: domingo, 01/11/2026, até às 23:59.**
 
 As regras abaixo são para cumprir sempre, por qualquer elemento do grupo e por qualquer sessão do Claude Code. Se um pedido entrar em conflito com uma delas, para e pergunta antes de avançar.
 
