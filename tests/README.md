@@ -4,7 +4,7 @@ Um ficheiro por componente do Googol (`test_queue.py`, ...), com [pytest](https:
 
 ## Correr
 
-A partir da raiz do repositório, com o ambiente ativo e o código gRPC gerado (ver o [README principal](../README.md)):
+A partir da raiz do projeto, com o ambiente ativo e o código gRPC gerado (ver o [README principal](../README.md)):
 
 ```bash
 python -m pytest tests          # todos
