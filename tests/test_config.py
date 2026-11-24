@@ -1,0 +1,62 @@
+"""Testes da leitura da configuração (``googol/config.py``), com foco nos segredos.
+
+O ficheiro de segredos verdadeiro (``config/secrets.env``) nunca é usado: cada
+teste aponta o ``SECRETS_CONFIG`` para um ficheiro temporário, ou para um que
+não existe, para o resultado não depender do que cada um tem na sua máquina.
+"""
+import pytest
+from dotenv import dotenv_values
+
+import config
+
+KEY = "GITHUB_CLIENT_SECRET"
+
+
+@pytest.fixture(autouse=True)
+def no_env_secret(monkeypatch):
+    """Garante que a chave não vem de uma variável de ambiente da máquina."""
+    monkeypatch.delenv(KEY, raising=False)
+
+
+def use_secrets_file(monkeypatch, path):
+    """Faz o ``load_config`` ler os segredos de ``path`` em vez do ficheiro real."""
+    monkeypatch.setattr(config, "SECRETS_CONFIG", str(path))
+
+
+def test_sem_ficheiro_de_segredos_arranca_e_a_chave_fica_em_falta(monkeypatch, tmp_path):
+    use_secrets_file(monkeypatch, tmp_path / "nao_existe.env")
+    cfg = config.load_config()
+    assert config.optional(cfg, KEY) is None
+    # O resto da configuração continua a ser lida
+    assert config.get(cfg, "GATEWAY_PORT")
+
+
+def test_le_a_chave_do_ficheiro_de_segredos(monkeypatch, tmp_path):
+    secrets = tmp_path / "secrets.env"
+    secrets.write_text(f"{KEY}=abc123\n", encoding="utf-8")
+    use_secrets_file(monkeypatch, secrets)
+    assert config.optional(config.load_config(), KEY) == "abc123"
+
+
+def test_chave_vazia_conta_como_em_falta(monkeypatch, tmp_path):
+    # É o caso de quem copiou o secrets.env.example e não preencheu a chave
+    secrets = tmp_path / "secrets.env"
+    secrets.write_text(f"{KEY}=\n", encoding="utf-8")
+    use_secrets_file(monkeypatch, secrets)
+    assert config.optional(config.load_config(), KEY) is None
+
+
+def test_variavel_de_ambiente_sobrepoe_se_ao_ficheiro(monkeypatch, tmp_path):
+    secrets = tmp_path / "secrets.env"
+    secrets.write_text(f"{KEY}=do_ficheiro\n", encoding="utf-8")
+    use_secrets_file(monkeypatch, secrets)
+    monkeypatch.setenv(KEY, "do_ambiente")
+    assert config.optional(config.load_config(), KEY) == "do_ambiente"
+
+
+def test_exemplo_nao_tem_valores():
+    # O exemplo vai para o Git: nenhuma chave pode ter valor preenchido
+    example = config.SECRETS_CONFIG + ".example"
+    values = dotenv_values(example)
+    assert values, "o secrets.env.example devia ter as chaves"
+    assert all(not v for v in values.values())
