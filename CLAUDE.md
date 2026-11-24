@@ -4,7 +4,7 @@ Motor de pesquisa distribuído em **Python + gRPC**, com frontend Web em **FastA
 Grupo de 2: Emerson Neto · Gonçalo Bento.
 
 - **Meta 1** (motor distribuído em gRPC): entregue a 01/11/2026.
-- **Meta 2** (frontend Web, WebSockets, Reddit com OAuth 2.0 e análise por IA via REST): **prazo por confirmar** (issue #47). As tarefas estão no milestone *Meta 2* do GitHub.
+- **Meta 2** (frontend Web, WebSockets, pesquisa de código no GitHub com OAuth 2.0 e análise por IA via REST): **prazo por confirmar** (issue #47). As tarefas estão no milestone *Meta 2* do GitHub.
 
 As regras abaixo são para cumprir sempre, por qualquer elemento do grupo e por qualquer sessão do Claude Code. Se um pedido entrar em conflito com uma delas, para e pergunta antes de avançar.
 
@@ -42,7 +42,7 @@ Contexto completo: [docs/WORKFLOW.md](docs/WORKFLOW.md) (divisão e plano da Met
 | | Emerson | Gonçalo |
 |---|---|---|
 | **Meta 1** | Queue · Downloaders · multicast fiável para os Barrels · recuperação dos Barrels | Gateway · componente RPC dos Barrels (pesquisa, backlinks, estatísticas) · Cliente |
-| **Meta 2** | Reddit com OAuth 2.0 (indexar threads) · análise por IA via REST | Servidor Web FastAPI (MVC) · páginas Web · estatísticas por WebSocket |
+| **Meta 2** | GitHub com OAuth 2.0 (indexar 5 ficheiros via `/search/code`) · análise por IA via REST | Servidor Web FastAPI (MVC) · páginas Web · estatísticas por WebSocket |
 
 - Testes, relatório, README e entrega são feitos em conjunto.
 
@@ -68,8 +68,8 @@ Contexto completo: [docs/WORKFLOW.md](docs/WORKFLOW.md) (divisão e plano da Met
 - **O cliente de consola da Meta 1 continua a funcionar** ao mesmo tempo que a Web, com a mesma informação.
 - **FastAPI com arquitetura MVC:** models, views (templates) e controllers (rotas) separados.
 - **Tempo real no browser só por WebSocket (server push).** Nunca meta-refresh, iframes escondidas nem polling.
-- **REST e OAuth 2.0 feitos com pedidos HTTP escritos por nós.** Nada de bibliotecas que escondam os detalhes da integração (ex.: PRAW, SDK da OpenAI), como pede o enunciado.
-- **Credenciais (Reddit, API de IA) nunca vão para o Git.** Ficam num ficheiro de configuração à parte, ignorado pelo Git, com um exemplo sem valores no repositório.
+- **REST e OAuth 2.0 feitos com pedidos HTTP escritos por nós.** Nada de bibliotecas que escondam os detalhes da integração (ex.: PyGithub, SDK da OpenAI), como pede o enunciado.
+- **Credenciais (GitHub, API de IA) nunca vão para o Git.** Ficam num ficheiro de configuração à parte, ignorado pelo Git, com um exemplo sem valores no repositório.
 
 ## 5. Pontos obrigatórios (penalizações da checklist)
 
