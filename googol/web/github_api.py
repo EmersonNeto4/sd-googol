@@ -1,6 +1,9 @@
-"""Integração com o GitHub por REST: autenticação OAuth 2.0.
+"""Integração com o GitHub por REST: autenticação OAuth 2.0 e pesquisa de código.
 
-Usa o fluxo *authorization code* de uma OAuth App do GitHub:
+Depois de uma pesquisa no Googol, o utilizador pode pedir para indexar 5
+ficheiros do GitHub que contenham os mesmos termos (``search_code``). A API de
+pesquisa de código exige autenticação, que é obtida com o fluxo
+*authorization code* de uma OAuth App do GitHub:
 
 1. o servidor Web redireciona o browser para ``AUTHORIZE_URL`` (ver
    ``authorize_url``), com um ``state`` aleatório guardado na sessão;
@@ -22,10 +25,24 @@ import requests
 
 AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
 TOKEN_URL = "https://github.com/login/oauth/access_token"
+SEARCH_CODE_URL = "https://api.github.com/search/code"
+# Versão da API REST indicada no enunciado; o GitHub mantém o formato das
+# respostas enquanto a versão pedida for suportada
+API_VERSION = "2026-03-10"
+# O enunciado pede 5 ficheiros por pesquisa
+FILES_PER_SEARCH = 5
 
 
 class GitHubError(Exception):
     """Falha ao falar com o GitHub. A mensagem pode ser mostrada ao utilizador."""
+
+
+class GitHubAuthError(GitHubError):
+    """O token foi recusado (inválido, expirado ou revogado).
+
+    É uma classe à parte porque pede outra reação: esquecer o token da sessão
+    e voltar a pedir a autorização ao utilizador.
+    """
 
 
 def new_state():
@@ -102,3 +119,70 @@ def exchange_code(client_id, client_secret, code, redirect_uri, timeout):
     if not token:
         raise GitHubError("O GitHub não devolveu nenhum token")
     return token
+
+
+def search_code(terms, token, timeout, limit=FILES_PER_SEARCH):
+    """URLs de ficheiros do GitHub que contêm todos os termos, no máximo ``limit``.
+
+    Chama ``GET /search/code`` com os termos separados por espaços, que o
+    GitHub trata como AND (tal como a pesquisa do Googol). Devolve o
+    ``html_url`` de cada ficheiro, a página ``github.com/.../blob/...``: é HTML,
+    o único tipo de conteúdo que os downloaders indexam.
+
+    A pesquisa de código tem um limite de pedidos próprio, mais baixo do que o
+    resto da API (cerca de 10 por minuto por utilizador).
+
+    :param terms: lista de termos da pesquisa. Sem termos, devolve ``[]`` sem
+        fazer nenhum pedido.
+    :param token: token obtido com ``exchange_code``.
+    :param timeout: segundos até desistir do pedido.
+    :raises GitHubAuthError: se o GitHub recusar o token (401).
+    :raises GitHubError: noutras falhas: rede, limite de pedidos, pesquisa inválida.
+    """
+    query = " ".join(term for term in terms if term.strip())
+    if not query:
+        return []
+    try:
+        response = requests.get(
+            SEARCH_CODE_URL,
+            params={"q": query, "per_page": limit},
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": API_VERSION,
+            },
+            timeout=timeout,
+        )
+    except requests.RequestException as e:
+        raise GitHubError(f"Não foi possível contactar o GitHub ({type(e).__name__})") from e
+
+    _check_search_status(response)
+    try:
+        items = response.json().get("items", [])
+    except (ValueError, AttributeError) as e:
+        raise GitHubError("O GitHub devolveu uma resposta inválida") from e
+    urls = [item["html_url"] for item in items if isinstance(item, dict) and item.get("html_url")]
+    return urls[:limit]
+
+
+def _check_search_status(response):
+    """Converte uma resposta de erro do ``/search/code`` num ``GitHubError`` com uma mensagem clara.
+
+    O GitHub assinala o limite de pedidos com 429, ou com 403 e o cabeçalho
+    ``x-ratelimit-remaining: 0`` (limite principal) ou ``retry-after`` (limite
+    secundário). Um 403 sem nenhum destes é uma recusa por permissões.
+    """
+    status = response.status_code
+    if status == 200:
+        return
+    if status == 401:
+        raise GitHubAuthError("O GitHub recusou o token: é preciso voltar a autorizar o acesso")
+    headers = response.headers
+    if status == 429 or (status == 403 and (headers.get("x-ratelimit-remaining") == "0"
+                                            or "retry-after" in headers)):
+        wait = headers.get("retry-after")
+        when = f"daqui a {wait} s" if wait else "daqui a um minuto"
+        raise GitHubError(f"Limite de pesquisas no GitHub atingido: tente outra vez {when}")
+    if status == 422:
+        raise GitHubError("O GitHub não aceitou esta pesquisa")
+    raise GitHubError(f"O GitHub respondeu com o código HTTP {status}")
