@@ -10,6 +10,9 @@ venv/
 *_pb2_grpc.py
 *_pb2.pyi
 
+# Segredos (chaves das APIs externas): cada um cria o seu a partir do secrets.env.example
+googol/config/secrets.env
+
 # Dados persistidos pelos Barrels / Queue (cada um gera os seus)
 googol/data/
 *.log
