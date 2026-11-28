@@ -10,6 +10,8 @@ As regras abaixo são para cumprir sempre, por qualquer elemento do grupo e por 
 
 Contexto completo: [docs/WORKFLOW.md](docs/WORKFLOW.md) (divisão e plano da Meta 1), [docs/mini_guide.md](docs/mini_guide.md) (arquitetura das aulas), [docs/enunciado_meta1.pdf](docs/enunciado_meta1.pdf) e [docs/checklist_meta1.pdf](docs/checklist_meta1.pdf) (grelha de avaliação da Meta 1), [docs/enunciado_meta2.pdf](docs/enunciado_meta2.pdf).
 
+Fichas das aulas práticas em [aulas/](aulas/), com os enunciados em `docs/fichaN_enunciado.pdf`: [ficha3-grpc](aulas/ficha3-grpc/) (base da Meta 1), [ficha4-fastapi](aulas/ficha4-fastapi/) (FastAPI e MVC), [ficha5-rest](aulas/ficha5-rest/) (consumir REST e IA) e [ficha6-websockets](aulas/ficha6-websockets/) (WebSockets). O código da Meta 2 segue o estilo destas fichas.
+
 ---
 
 ## 1. Git
