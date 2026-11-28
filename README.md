@@ -99,4 +99,4 @@ Os testes não precisam de nenhum componente a correr. Mais detalhes em [tests/R
 
 ## Documentação
 
-O relatório da Meta 1 é o [RELATORIO.md](RELATORIO.md). No repositório Git há também a pasta `docs/` (rascunho do relatório, decisões, plano de trabalho) e a `ficha3/` (Ficha 3 resolvida, base do projeto), que não fazem parte da entrega.
+O relatório da Meta 1 é o [RELATORIO.md](RELATORIO.md). No repositório Git há também a pasta `docs/` (rascunho do relatório, decisões, plano de trabalho) e a `aulas/` (fichas das aulas práticas: a Ficha 3 resolvida, base da Meta 1, e as fichas 4, 5 e 6, base da Meta 2), que não fazem parte da entrega.
