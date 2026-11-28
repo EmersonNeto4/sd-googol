@@ -8,7 +8,7 @@ Grupo de 2: Emerson Neto · Gonçalo Bento.
 
 As regras abaixo são para cumprir sempre, por qualquer elemento do grupo e por qualquer sessão do Claude Code. Se um pedido entrar em conflito com uma delas, para e pergunta antes de avançar.
 
-Contexto completo: [docs/WORKFLOW.md](docs/WORKFLOW.md) (divisão e plano da Meta 1), [docs/mini_guide.md](docs/mini_guide.md) (arquitetura das aulas), [docs/enunciado_meta1.pdf](docs/enunciado_meta1.pdf) e [docs/checklist_meta1.pdf](docs/checklist_meta1.pdf) (grelha de avaliação da Meta 1), [docs/enunciado_meta2.pdf](docs/enunciado_meta2.pdf).
+Contexto completo: [docs/WORKFLOW.md](docs/WORKFLOW.md) (divisão e plano da Meta 1), [docs/mini_guide.md](docs/mini_guide.md) (arquitetura das aulas), [docs/enunciado_meta1.pdf](docs/enunciado_meta1.pdf) e [docs/checklist_meta1.pdf](docs/checklist_meta1.pdf) (grelha de avaliação da Meta 1), [docs/enunciado_meta2.pdf](docs/enunciado_meta2.pdf) e [docs/checklist_meta2.pdf](docs/checklist_meta2.pdf) (grelha de avaliação da Meta 2).
 
 ---
 
