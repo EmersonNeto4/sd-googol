@@ -5,3 +5,11 @@ beautifulsoup4
 psutil
 python-dotenv
 pytest
+# Servidor Web (Meta 2)
+fastapi
+uvicorn
+jinja2
+python-multipart
+itsdangerous
+websockets
+httpx
