@@ -73,12 +73,14 @@ Fichas das aulas práticas em [aulas/](aulas/), com os enunciados em `docs/ficha
 - **REST e OAuth 2.0 feitos com pedidos HTTP escritos por nós.** Nada de bibliotecas que escondam os detalhes da integração (ex.: PyGithub, SDK da OpenAI), como pede o enunciado.
 - **Credenciais (GitHub, API de IA) nunca vão para o Git.** Ficam num ficheiro de configuração à parte, ignorado pelo Git, com um exemplo sem valores no repositório.
 
-## 5. Pontos obrigatórios (penalizações da checklist)
+## 5. Pontos obrigatórios (penalizações das checklists)
 
-- **O projeto tem de correr em várias máquinas (-10).** Nunca escrever `localhost`, IPs ou portas fixos no código. Os servidores fazem bind a `0.0.0.0`.
+- **O projeto tem de correr em várias máquinas (-10 na Meta 1, -5 na Meta 2).** Nunca escrever `localhost`, IPs ou portas fixos no código. Os servidores fazem bind a `0.0.0.0`.
 - **A configuração fica em ficheiros `.env` lidos no arranque com o `python-dotenv` (-5).** É o equivalente em Python aos `.properties` que a checklist pede, como indicado pelo professor. Todo o acesso passa pelo `googol/config.py`. Mudar endereços ou portas não pode obrigar a mexer no código.
 - **Sem crashes nem exceções por tratar (-5).** Tratar sempre `grpc.RpcError`, timeouts e falhas de rede ou de download. O cliente faz retry se a Gateway falhar, e nenhuma operação fica a meio.
 - **Código legível e documentado (-5).** Cada módulo, classe e método RPC tem docstring. O relatório pode ser escrito nas próprias docstrings.
+- **HTML separado do Python (-5, Meta 2).** O HTML fica nos templates Jinja2 do servidor Web, nunca em strings no código Python.
+- **Pontualidade no dia da defesa (-10, Meta 2).** Chegar 15 minutos antes, com 2 máquinas: a máquina 1 corre 1 downloader, 1 barrel, o cliente de consola e a Gateway (e a Queue, que no nosso projeto é um processo à parte); a máquina 2 corre 1 barrel, o servidor Web e o browser.
 - **Tem de ser possível apagar os dados de teste** e arrancar com o estado limpo.
 - **O código corre em Python 3.10 ou superior.** Cada dependência nova é acrescentada ao `requirements.txt`.
 - **O `README.md` tem de chegar para instalar e executar o projeto** sem nenhum de nós presente: ordem de arranque, configuração e comandos. Atualizar o README sempre que um componente muda a forma de arrancar.
