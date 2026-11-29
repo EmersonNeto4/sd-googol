@@ -22,6 +22,7 @@ como nos outros componentes.
 import os
 import secrets
 import sys
+from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI
@@ -33,6 +34,7 @@ from starlette.middleware.sessions import SessionMiddleware
 import config
 from web import routes
 from web.models import Gateway
+from web.stats import StatsHub
 
 # Pasta deste ficheiro: os caminhos não dependem da pasta onde o servidor é arrancado
 WEB_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -54,13 +56,30 @@ if session_secret is None:
     print("Aviso: sem WEB_SESSION_SECRET no secrets.env, as sessões perdem-se ao reiniciar")
     session_secret = secrets.token_urlsafe(32)
 
-app = FastAPI(title="Googol")
+
+@asynccontextmanager
+async def lifespan(app):
+    """Corre quando o servidor Web arranca (antes do ``yield``) e quando termina (depois).
+
+    Arranca a thread que subscreve as estatísticas da Gateway e, no fim,
+    cancela a subscrição, para a Gateway libertar a thread desse stream.
+    """
+    app.state.stats.start()
+    yield
+    app.state.stats.stop()
+
+
+app = FastAPI(title="Googol", lifespan=lifespan)
 
 # Sessão por browser (ficha 4): guarda, por exemplo, o state e o token do OAuth do GitHub
 app.add_middleware(SessionMiddleware, secret_key=session_secret)
 
 # Âmbito de aplicação (ficha 4): uma só ligação à Gateway, partilhada por todos os pedidos
 app.state.gateway = Gateway(config.address(cfg, "gateway"), RPC_TIMEOUT, RETRIES, RETRY_WAIT)
+
+# Uma só subscrição das estatísticas para todos os browsers (ver web/stats.py).
+# Volta a subscrever de WEB_RETRY_WAIT em WEB_RETRY_WAIT segundos se a Gateway cair.
+app.state.stats = StatsHub(app.state.gateway, RETRY_WAIT)
 
 # Rotas (controllers) e ficheiros estáticos (o CSS e, mais tarde, o JavaScript do WebSocket)
 app.include_router(routes.router)

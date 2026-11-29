@@ -1,0 +1,166 @@
+"""Testes das estatísticas em tempo real do servidor Web (``googol/web/stats.py``).
+
+A Gateway é falsa, mas servida por gRPC numa porta livre: o ``SubscribeStats``
+deixa o stream aberto e envia as mensagens que cada teste põe na fila
+``messages``, tal como a Gateway verdadeira só envia quando algo muda.
+"""
+import queue
+import time
+from concurrent import futures
+
+import grpc
+import pytest
+
+import googol_pb2
+import googol_pb2_grpc
+from test_web_models import down_address
+from web.models import Gateway, stats_to_dict
+from web.stats import UNAVAILABLE, StatsHub
+
+RETRY_WAIT = 0.1  # curto, para os testes de voltar a ligar não demorarem
+
+
+def make_stats(*queries, barrels=(("1", 100, 2.5),)):
+    """Uma mensagem ``Stats`` com as pesquisas e os barrels dados."""
+    return googol_pb2.Stats(
+        top_searches=[googol_pb2.TopSearch(query=q, count=len(queries) - i) for i, q in enumerate(queries)],
+        barrels=[googol_pb2.BarrelStats(id=i, index_size=size, avg_response_tenths=tenths)
+                 for i, size, tenths in barrels],
+    )
+
+
+def wait_until(condition, timeout=3):
+    """Espera até ``condition()`` ser verdade; ``False`` se o tempo acabar."""
+    end = time.time() + timeout
+    while time.time() < end:
+        if condition():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+class StatsGateway(googol_pb2_grpc.GatewayServicer):
+    """Gateway falsa: o stream envia as mensagens postas em ``messages``."""
+
+    def __init__(self):
+        self.messages = queue.Queue()
+        self.subscriptions = 0
+        self.active = 0  # streams abertos neste momento
+
+    def SubscribeStats(self, request, context):
+        """Fica aberto enquanto o cliente não cancela, e envia o que chegar à fila."""
+        self.subscriptions += 1
+        self.active += 1
+        try:
+            while context.is_active():
+                try:
+                    yield self.messages.get(timeout=0.05)
+                except queue.Empty:
+                    continue
+        finally:
+            self.active -= 1
+
+
+def start_server(servicer, port=0):
+    """Arranca a Gateway falsa (numa porta livre, ou na porta dada). Devolve ``(server, porta)``."""
+    server = grpc.server(futures.ThreadPoolExecutor(max_workers=4))
+    googol_pb2_grpc.add_GatewayServicer_to_server(servicer, server)
+    port = server.add_insecure_port(f"127.0.0.1:{port}")
+    server.start()
+    return server, port
+
+
+@pytest.fixture
+def gateway():
+    """A Gateway falsa a correr. Devolve ``(servicer, server, porta)``."""
+    servicer = StatsGateway()
+    server, port = start_server(servicer)
+    yield servicer, server, port
+    server.stop(grace=None)
+
+
+@pytest.fixture
+def hub_for():
+    """Cria hubs ligados a um endereço e para-os no fim do teste."""
+    hubs = []
+
+    def make(address):
+        model = Gateway(address, 1, 1, 0)
+        hub = StatsHub(model, RETRY_WAIT)
+        hubs.append((hub, model))
+        hub.start()
+        return hub
+
+    yield make
+    for hub, model in hubs:
+        hub.stop()
+        model.close()
+
+
+def test_stats_to_dict():
+    data = stats_to_dict(make_stats("coimbra", "uc", barrels=(("1", 100, 2.5), ("2", 90, 0.333))))
+    assert data == {
+        "top": [{"query": "coimbra", "count": 2}, {"query": "uc", "count": 1}],
+        "barrels": [{"id": "1", "index_size": 100, "avg_tenths": 2.5},
+                    {"id": "2", "index_size": 90, "avg_tenths": pytest.approx(0.333)}],
+    }
+
+
+def test_stats_sem_pesquisas_nem_barrels():
+    assert stats_to_dict(googol_pb2.Stats()) == {"top": [], "barrels": []}
+
+
+def test_guarda_cada_mensagem_da_gateway(gateway, hub_for):
+    servicer, _, port = gateway
+    hub = hub_for(f"127.0.0.1:{port}")
+    servicer.messages.put(make_stats("coimbra"))
+    assert wait_until(lambda: hub.latest is not None)
+    assert hub.latest["top"] == [{"query": "coimbra", "count": 1}]
+    # Uma mudança na Gateway chega sem o hub voltar a pedir
+    servicer.messages.put(make_stats("coimbra", "uc"))
+    assert wait_until(lambda: len(hub.latest["top"]) == 2)
+    # Sempre o mesmo stream: uma só subscrição
+    assert servicer.subscriptions == 1
+
+
+def test_gateway_em_baixo_da_o_aviso(hub_for):
+    hub = hub_for(down_address())
+    assert wait_until(lambda: hub.latest == UNAVAILABLE)
+
+
+def test_volta_a_subscrever_quando_a_gateway_volta(hub_for):
+    # A Gateway arranca, envia, cai e volta na mesma porta (como um reinício)
+    servicer = StatsGateway()
+    server, port = start_server(servicer)
+    hub = hub_for(f"127.0.0.1:{port}")
+    servicer.messages.put(make_stats("antes"))
+    assert wait_until(lambda: hub.latest and hub.latest.get("top", [{}])[0].get("query") == "antes")
+
+    server.stop(grace=None).wait()
+    assert wait_until(lambda: hub.latest == UNAVAILABLE)
+
+    servicer = StatsGateway()
+    server, _ = start_server(servicer, port)
+    try:
+        servicer.messages.put(make_stats("depois"))
+        assert wait_until(lambda: hub.latest != UNAVAILABLE and hub.latest["top"][0]["query"] == "depois")
+    finally:
+        server.stop(grace=None)
+
+
+def test_stop_cancela_a_subscricao(gateway, hub_for):
+    servicer, _, port = gateway
+    hub = hub_for(f"127.0.0.1:{port}")
+    assert wait_until(lambda: servicer.active == 1)
+    hub.stop()
+    # A thread termina e a Gateway liberta o stream (a thread dela fica livre)
+    assert not hub.thread.is_alive()
+    assert wait_until(lambda: servicer.active == 0)
+
+
+def test_ligacao_perdida_aparece_uma_vez_no_log(hub_for, capsys):
+    hub = hub_for(down_address())
+    assert wait_until(lambda: hub.latest == UNAVAILABLE)
+    # Deixa passar várias tentativas falhadas (uma a cada RETRY_WAIT)
+    time.sleep(RETRY_WAIT * 5)
+    assert capsys.readouterr().out.count("ligação à Gateway perdida") == 1

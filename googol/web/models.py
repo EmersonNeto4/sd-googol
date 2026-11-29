@@ -5,14 +5,16 @@ No MVC do servidor Web, este módulo é o *model*: as rotas (controllers, em
 aos templates (views). Nenhuma rota usa o gRPC diretamente.
 
 O servidor Web é mais um cliente da Gateway, como o ``client.py`` da Meta 1:
-usa os mesmos métodos remotos (``IndexUrl``, ``Search``, ``GetBacklinks``),
-por isso os utilizadores da Web e da consola veem a mesma informação.
+usa os mesmos métodos remotos (``IndexUrl``, ``Search``, ``GetBacklinks``,
+``SubscribeStats``), por isso os utilizadores da Web e da consola veem a
+mesma informação.
 """
 import math
 import time
 from dataclasses import dataclass
 
 import grpc
+from google.protobuf import empty_pb2
 
 import googol_pb2
 import googol_pb2_grpc
@@ -51,6 +53,22 @@ class SearchPage:
     def has_next(self):
         """Há uma página depois desta."""
         return self.page + 1 < self.pages
+
+
+def stats_to_dict(stats):
+    """Converte uma mensagem ``Stats`` do ``googol.proto`` num dict, pronto para JSON.
+
+    É este dict que vai por WebSocket para o browser. O tempo médio vai sem
+    arredondar: o JavaScript mostra-o com 2 casas decimais, como o cliente de
+    consola.
+    """
+    return {
+        "top": [{"query": top.query, "count": top.count} for top in stats.top_searches],
+        "barrels": [{"id": barrel.id,
+                     "index_size": barrel.index_size,
+                     "avg_tenths": barrel.avg_response_tenths}
+                    for barrel in stats.barrels],
+    }
 
 
 def reason_for_user(error):
@@ -164,6 +182,17 @@ class Gateway:
         """
         response = self._call(self.stub.GetBacklinks, googol_pb2.Url(url=url))
         return list(response.urls)
+
+    def subscribe_stats(self):
+        """Abre a subscrição das estatísticas: um stream gRPC que fica aberto.
+
+        Devolve o stream: um ``for stats in stream`` fica parado até a Gateway
+        enviar uma mensagem, e a Gateway só envia quando algo muda. Não tem
+        timeout nem retry, porque é para ficar aberto enquanto o servidor Web
+        estiver a correr: quem o usa (``web.stats.StatsHub``) trata as falhas e
+        volta a subscrever. ``stream.cancel()`` termina a subscrição.
+        """
+        return self.stub.SubscribeStats(empty_pb2.Empty())
 
     def close(self):
         """Fecha a ligação à Gateway (quando o servidor Web termina)."""
