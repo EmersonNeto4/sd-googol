@@ -19,9 +19,10 @@ googol/
 └── web/                  # servidor Web (Meta 2), FastAPI com arquitetura MVC; é mais um cliente da Gateway
     ├── main.py           #   cria a app (sessões, ligação à Gateway, rotas) e arranca o uvicorn em 0.0.0.0
     ├── models.py         #   MODEL: acesso à Gateway por gRPC, com retry, e os dados das páginas
-    ├── routes.py         #   CONTROLLERS: as rotas que o browser pede
+    ├── routes.py         #   CONTROLLERS: as rotas que o browser pede e o WebSocket /ws/stats
+    ├── stats.py          #   estatísticas em tempo real: uma subscrição à Gateway reenviada por WebSocket
     ├── templates/        #   VIEWS: o HTML, em templates Jinja2 (base.html é o esqueleto comum)
-    ├── static/           #   CSS (e o JavaScript do WebSocket)
+    ├── static/           #   style.css e stats.js (o painel das estatísticas no browser)
     └── github_api.py     #   integração REST com o GitHub: OAuth 2.0 e pesquisa de código
 ```
 
