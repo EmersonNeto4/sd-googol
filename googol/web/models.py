@@ -53,6 +53,31 @@ class SearchPage:
         return self.page + 1 < self.pages
 
 
+def reason_for_user(error):
+    """O motivo de uma falha da Gateway, numa frase que se pode mostrar no browser.
+
+    Há dois tipos de falha:
+
+    - a própria Gateway recusou o pedido (``context.abort`` na ``gateway.py``),
+      com uma mensagem nossa, em português, ex.: "Nenhum barrel disponível":
+      essa mensagem é útil e é mostrada tal como vem;
+    - a biblioteca gRPC não conseguiu falar com a Gateway: a mensagem é técnica
+      e em inglês, com endereços internos ("failed to connect to all
+      addresses; ... ipv4:127.0.0.1:50051 ..."). Essa é trocada por uma frase
+      simples; o texto técnico fica no log do servidor Web.
+
+    :param error: o ``grpc.RpcError`` apanhado.
+    """
+    details = error.details() or ""
+    if error.code() == grpc.StatusCode.DEADLINE_EXCEEDED:
+        return "a Gateway não respondeu a tempo"
+    # Gateway desligada, ou que morreu a meio do pedido (a ligação TCP caiu)
+    if error.code() == grpc.StatusCode.UNAVAILABLE and (
+            "failed to connect" in details.lower() or "socket closed" in details.lower()):
+        return "não foi possível ligar à Gateway"
+    return details or error.code().name
+
+
 class Gateway:
     """Acesso à Gateway por gRPC, com retry.
 
@@ -95,9 +120,10 @@ class Gateway:
             try:
                 return rpc(request, timeout=self.rpc_timeout)
             except grpc.RpcError as e:
-                # e.details() diz o motivo: a fila ou os barrels em baixo, ou a Gateway sem responder
-                reason = e.details() or e.code().name
-                print(f"Pedido à Gateway falhou ({reason}): tentativa {attempt} de {self.retries}")
+                # No log fica o texto técnico completo; na página, a frase simples
+                reason = reason_for_user(e)
+                print(f"Pedido à Gateway falhou ({e.code().name}: {e.details()}): "
+                      f"tentativa {attempt} de {self.retries}")
                 # Não vale a pena esperar depois da última tentativa
                 if attempt < self.retries:
                     time.sleep(self.retry_wait)

@@ -39,6 +39,33 @@ footer {
     color: #666;
 }
 
+/* Formulários: a caixa de texto ocupa a largura que sobra ao lado do botão */
+form {
+    display: flex;
+    gap: 0.5rem;
+}
+
+input {
+    flex: 1;
+    min-width: 0;
+    padding: 0.5rem;
+    font-size: 1rem;
+}
+
+button {
+    padding: 0.5rem 1rem;
+    font-size: 1rem;
+}
+
+/* Resultado de uma ação: confirmação a verde, erro a vermelho */
+.message {
+    color: #26a269;
+}
+
+.error {
+    color: #c01c28;
+}
+
 /* URLs longos partem a linha em vez de alargarem a página no telemóvel */
 a {
     overflow-wrap: anywhere;

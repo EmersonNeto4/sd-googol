@@ -2,14 +2,34 @@
 
 Usam o ``TestClient`` do FastAPI, como a ficha 4: faz pedidos HTTP à
 aplicação sem arrancar o uvicorn nem abrir uma porta. Não é preciso nenhum
-componente do Googol a correr: a página inicial não fala com a Gateway.
+componente do Googol a correr: as páginas que falam com a Gateway usam a
+Gateway falsa do ``test_web_models.py``, servida por gRPC numa porta livre.
 """
+import pytest
 from fastapi.testclient import TestClient
 
+from test_web_models import RETRIES, RETRY_WAIT, RPC_TIMEOUT, FakeGateway, start_server
 from web.main import app
 from web.models import Gateway
 
 client = TestClient(app)
+
+
+@pytest.fixture
+def fake():
+    """Liga a aplicação a uma Gateway falsa, só durante o teste. Devolve a Gateway falsa.
+
+    A ligação original é guardada e reposta à mão no fim: o ``monkeypatch`` do
+    pytest não a conseguia repor no ``app.state`` do Starlette.
+    """
+    servicer = FakeGateway()
+    server, address = start_server(servicer)
+    original = app.state.gateway
+    app.state.gateway = Gateway(address, RPC_TIMEOUT, RETRIES, RETRY_WAIT)
+    yield servicer
+    app.state.gateway.close()
+    app.state.gateway = original
+    server.stop(grace=None)
 
 
 def test_pagina_inicial():
@@ -38,3 +58,52 @@ def test_uma_ligacao_a_gateway_para_toda_a_aplicacao():
 
 def test_pagina_que_nao_existe_da_404():
     assert client.get("/nao-existe").status_code == 404
+
+
+# --- Indexar um URL ---------------------------------------------------------
+
+def test_pagina_inicial_tem_o_formulario_de_indexar():
+    page = client.get("/").text
+    assert 'action="/index-url"' in page
+    assert 'name="url"' in page
+
+
+def test_indexar_envia_o_url_para_a_gateway(fake):
+    response = client.post("/index-url", data={"url": "https://www.uc.pt/"})
+    assert response.status_code == 200
+    assert fake.requests[0].url == "https://www.uc.pt/"
+    assert "URL enviado para indexar: https://www.uc.pt/" in response.text
+
+
+def test_indexar_tira_os_espacos_a_volta(fake):
+    client.post("/index-url", data={"url": "  https://www.uc.pt/  "})
+    assert fake.requests[0].url == "https://www.uc.pt/"
+
+
+@pytest.mark.parametrize("url", ["www.uc.pt", "ftp://a.pt/", "", "   "])
+def test_indexar_recusa_o_que_nao_e_um_endereco_web(fake, url):
+    response = client.post("/index-url", data={"url": url})
+    assert response.status_code == 400
+    assert "tem de começar por http:// ou https://" in response.text
+    # Um URL inválido nem chega à Gateway
+    assert fake.calls == 0
+
+
+def test_indexar_sem_o_campo_url_nao_rebenta(fake):
+    # Um pedido feito à mão, sem o campo, dá o mesmo erro e não uma exceção
+    assert client.post("/index-url", data={}).status_code == 400
+
+
+def test_indexar_com_a_gateway_em_baixo_mostra_o_erro(fake):
+    fake.fail_times = RETRIES
+    response = client.post("/index-url", data={"url": "https://www.uc.pt/"})
+    assert response.status_code == 503
+    assert "Nenhum barrel disponível" in response.text
+    # O URL fica na caixa, para tentar outra vez
+    assert 'value="https://www.uc.pt/"' in response.text
+
+
+def test_html_no_url_nao_e_executado(fake):
+    response = client.post("/index-url", data={"url": "https://a.pt/<script>alert(1)</script>"})
+    assert "<script>alert(1)</script>" not in response.text
+    assert "&lt;script&gt;" in response.text

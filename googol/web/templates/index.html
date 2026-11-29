@@ -1,6 +1,23 @@
 {% extends "base.html" %}
+{#
+    Página inicial. Variáveis (todas opcionais), dadas pela rota POST /index-url:
+      message: confirmação de que o URL foi enviado para indexar
+      error:   o motivo pelo qual o URL não foi aceite
+      url:     o URL escrito, para voltar a aparecer na caixa depois de um erro
+    O Jinja2 escapa o que é mostrado com {{ }}: um URL com HTML não é executado no browser.
+#}
 
 {% block content %}
 <h1>Googol</h1>
 <p>Motor de pesquisa distribuído.</p>
+
+<section>
+    <h2>Indexar um URL</h2>
+    {% if message %}<p class="message">{{ message }}</p>{% endif %}
+    {% if error %}<p class="error">{{ error }}</p>{% endif %}
+    <form method="post" action="/index-url">
+        <input type="url" name="url" value="{{ url or '' }}" placeholder="https://www.uc.pt/" required>
+        <button type="submit">Indexar</button>
+    </form>
+</section>
 {% endblock %}
