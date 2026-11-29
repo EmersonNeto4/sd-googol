@@ -4,6 +4,7 @@
       message: confirmação de que o URL foi enviado para indexar
       error:   o motivo pelo qual o URL não foi aceite
       url:     o URL escrito, para voltar a aparecer na caixa depois de um erro
+    As estatísticas não vêm da rota: o stats.js preenche-as com as mensagens do WebSocket.
     O Jinja2 escapa o que é mostrado com {{ }}: um URL com HTML não é executado no browser.
 #}
 
@@ -20,4 +21,25 @@
         <button type="submit">Indexar</button>
     </form>
 </section>
+
+<section class="stats">
+    <h2>Estatísticas em tempo real</h2>
+    <noscript><p class="error">As estatísticas em tempo real precisam de JavaScript.</p></noscript>
+    <p id="stats-status" class="summary">A ligar...</p>
+
+    <h3>Top 10 das pesquisas</h3>
+    <ol id="stats-top"></ol>
+
+    <h3>Barrels ativos</h3>
+    <table>
+        <thead>
+            <tr><th>Barrel</th><th>Palavras no índice</th><th>Tempo médio (décimas de segundo)</th></tr>
+        </thead>
+        <tbody id="stats-barrels"></tbody>
+    </table>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', path='stats.js') }}"></script>
 {% endblock %}

@@ -302,3 +302,32 @@ def test_erro_inesperado_da_pagina_500_sem_traceback():
     # O utilizador não vê o traceback nem a mensagem interna
     assert "Traceback" not in response.text
     assert "erro de programação simulado" not in response.text
+
+
+# --- Painel das estatísticas ------------------------------------------------
+
+def test_pagina_inicial_tem_o_painel_das_estatisticas():
+    page = client.get("/").text
+    for element_id in ("stats-status", "stats-top", "stats-barrels"):
+        assert f'id="{element_id}"' in page
+    assert "Tempo médio (décimas de segundo)" in page
+    # O url_for gera o endereço completo (http://<servidor>/static/stats.js)
+    assert '/static/stats.js"></script>' in page
+
+
+def test_stats_js_servido_e_sem_polling():
+    response = client.get("/static/stats.js")
+    assert response.status_code == 200
+    assert "javascript" in response.headers["content-type"]
+    script = response.text
+    assert "/ws/stats" in script
+    # Sem refresh periódico: nenhum setInterval nem pedidos HTTP repetidos
+    assert "setInterval" not in script
+    assert "fetch(" not in script
+    # Texto posto com textContent, nunca com .innerHTML (as pesquisas vêm de utilizadores);
+    # a palavra aparece no comentário que o explica, por isso procura-se o uso, com o ponto
+    assert ".innerHTML" not in script
+
+
+def test_so_a_pagina_inicial_abre_o_websocket():
+    assert "stats.js" not in client.get("/nao-existe").text
