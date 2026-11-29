@@ -5,11 +5,13 @@ aplicação sem arrancar o uvicorn nem abrir uma porta. Não é preciso nenhum
 componente do Googol a correr: as páginas que falam com a Gateway usam a
 Gateway falsa do ``test_web_models.py``, servida por gRPC numa porta livre.
 """
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
 from test_web_models import RETRIES, RETRY_WAIT, RPC_TIMEOUT, FakeGateway, start_server
-from web.main import app
+from web.main import app, ssl_options
 from web.models import Gateway
 
 client = TestClient(app)
@@ -355,6 +357,45 @@ def test_stats_js_servido_e_sem_polling():
 
 def test_so_a_pagina_inicial_abre_o_websocket():
     assert "stats.js" not in client.get("/nao-existe").text
+
+
+# --- HTTPS (extra) ----------------------------------------------------------
+
+def test_sem_certificado_o_servidor_usa_http():
+    assert ssl_options({}) == {}
+    # Chaves vazias, como no googol.env do repositório
+    assert ssl_options({"WEB_SSL_CERTFILE": "", "WEB_SSL_KEYFILE": ""}) == {}
+
+
+def test_com_certificado_e_chave_o_servidor_usa_https(tmp_path):
+    cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
+    cert.write_text("x")
+    key.write_text("x")
+    assert ssl_options({"WEB_SSL_CERTFILE": str(cert), "WEB_SSL_KEYFILE": str(key)}) == {
+        "ssl_certfile": str(cert), "ssl_keyfile": str(key)}
+
+
+def test_https_so_com_uma_das_chaves_termina_com_mensagem(tmp_path):
+    cert = tmp_path / "cert.pem"
+    cert.write_text("x")
+    with pytest.raises(SystemExit) as error:
+        ssl_options({"WEB_SSL_CERTFILE": str(cert), "WEB_SSL_KEYFILE": ""})
+    assert "preencher WEB_SSL_CERTFILE e WEB_SSL_KEYFILE" in str(error.value)
+
+
+def test_https_com_ficheiro_que_nao_existe_termina_com_mensagem(tmp_path):
+    cert = tmp_path / "cert.pem"
+    cert.write_text("x")
+    with pytest.raises(SystemExit) as error:
+        ssl_options({"WEB_SSL_CERTFILE": str(cert), "WEB_SSL_KEYFILE": str(tmp_path / "nao.pem")})
+    assert "WEB_SSL_KEYFILE aponta para" in str(error.value)
+    assert "que não existe" in str(error.value)
+
+
+def test_certificados_fora_do_git():
+    # A chave privada nunca pode ir para o repositório
+    gitignore = (Path(__file__).parent.parent / ".gitignore").read_text(encoding="utf-8")
+    assert "googol/config/certs/" in gitignore
 
 
 class ClosingGateway:
