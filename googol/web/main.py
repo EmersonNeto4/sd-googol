@@ -19,6 +19,7 @@ O ``-m`` corre o módulo como parte do pacote ``web``; a pasta atual
 (``googol/``) entra no caminho do Python, por isso ``import config`` funciona
 como nos outros componentes.
 """
+import asyncio
 import os
 import secrets
 import sys
@@ -63,8 +64,10 @@ async def lifespan(app):
 
     Arranca a thread que subscreve as estatísticas da Gateway e, no fim,
     cancela a subscrição, para a Gateway libertar a thread desse stream.
+    O lifespan corre dentro do ciclo de eventos do uvicorn: é daqui que o hub
+    fica a saber em que ciclo de eventos vivem os WebSockets.
     """
-    app.state.stats.start()
+    app.state.stats.start(asyncio.get_running_loop())
     yield
     app.state.stats.stop()
 

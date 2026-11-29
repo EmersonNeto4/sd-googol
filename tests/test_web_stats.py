@@ -10,10 +10,12 @@ from concurrent import futures
 
 import grpc
 import pytest
+from fastapi.testclient import TestClient
 
 import googol_pb2
 import googol_pb2_grpc
 from test_web_models import down_address
+from web.main import app
 from web.models import Gateway, stats_to_dict
 from web.stats import UNAVAILABLE, StatsHub
 
@@ -88,7 +90,8 @@ def hub_for():
         model = Gateway(address, 1, 1, 0)
         hub = StatsHub(model, RETRY_WAIT)
         hubs.append((hub, model))
-        hub.start()
+        # Sem ciclo de eventos: estes testes só olham para o latest, não há WebSockets
+        hub.start(None)
         return hub
 
     yield make
@@ -164,3 +167,104 @@ def test_ligacao_perdida_aparece_uma_vez_no_log(hub_for, capsys):
     # Deixa passar várias tentativas falhadas (uma a cada RETRY_WAIT)
     time.sleep(RETRY_WAIT * 5)
     assert capsys.readouterr().out.count("ligação à Gateway perdida") == 1
+
+
+
+# --- WebSocket /ws/stats ----------------------------------------------------
+
+@pytest.fixture
+def browser():
+    """A aplicação, com o hub ligado à Gateway falsa. Devolve ``(client, gateway, hub)``.
+
+    O ``with TestClient(app)`` corre o lifespan: arranca a thread do hub no
+    início e para-a no fim, como o uvicorn. O hub original é reposto no fim.
+    """
+    servicer = StatsGateway()
+    server, port = start_server(servicer)
+    model = Gateway(f"127.0.0.1:{port}", 1, 1, 0)
+    original = app.state.stats
+    app.state.stats = hub = StatsHub(model, RETRY_WAIT)
+    try:
+        with TestClient(app) as client:
+            yield client, servicer, hub
+    finally:
+        app.state.stats = original
+        model.close()
+        server.stop(grace=None)
+
+
+def test_browser_recebe_logo_a_ultima_mensagem(browser):
+    client, gateway, hub = browser
+    gateway.messages.put(make_stats("coimbra"))
+    assert wait_until(lambda: hub.latest is not None)
+    # Liga-se depois da mensagem: recebe-a na mesma, sem esperar pela próxima mudança
+    with client.websocket_connect("/ws/stats") as ws:
+        assert ws.receive_json()["top"] == [{"query": "coimbra", "count": 1}]
+
+
+def test_cada_mudanca_e_enviada_ao_browser(browser):
+    client, gateway, hub = browser
+    with client.websocket_connect("/ws/stats") as ws:
+        assert wait_until(lambda: len(hub.clients) == 1)
+        gateway.messages.put(make_stats("coimbra"))
+        assert ws.receive_json()["top"][0]["query"] == "coimbra"
+        gateway.messages.put(make_stats("coimbra", barrels=(("1", 100, 2.5), ("2", 99, 0.5))))
+        data = ws.receive_json()
+        assert data["barrels"] == [{"id": "1", "index_size": 100, "avg_tenths": 2.5},
+                                   {"id": "2", "index_size": 99, "avg_tenths": 0.5}]
+
+
+def test_todos_os_browsers_recebem(browser):
+    client, gateway, hub = browser
+    with client.websocket_connect("/ws/stats") as ws1, client.websocket_connect("/ws/stats") as ws2:
+        assert wait_until(lambda: len(hub.clients) == 2)
+        gateway.messages.put(make_stats("uc"))
+        assert ws1.receive_json() == ws2.receive_json()
+    # Uma só subscrição na Gateway, para os dois browsers
+    assert gateway.subscriptions == 1
+
+
+def test_mensagem_repetida_nao_e_reenviada(browser):
+    client, gateway, hub = browser
+    with client.websocket_connect("/ws/stats") as ws:
+        assert wait_until(lambda: len(hub.clients) == 1)
+        for stats in (make_stats("a"), make_stats("a"), make_stats("b")):
+            gateway.messages.put(stats)
+        # O "a" repetido não chega: a seguir ao primeiro "a" vem logo o "b"
+        assert ws.receive_json()["top"][0]["query"] == "a"
+        assert ws.receive_json()["top"][0]["query"] == "b"
+
+
+def test_browser_que_fecha_sai_da_lista(browser):
+    client, gateway, hub = browser
+    with client.websocket_connect("/ws/stats"):
+        assert wait_until(lambda: len(hub.clients) == 1)
+    assert wait_until(lambda: len(hub.clients) == 0)
+
+
+def test_gateway_reinicia_browser_recebe_aviso_uma_vez_e_depois_os_dados():
+    # A Gateway envia, cai (várias tentativas falhadas) e volta na mesma porta
+    servicer = StatsGateway()
+    server, port = start_server(servicer)
+    model = Gateway(f"127.0.0.1:{port}", 1, 1, 0)
+    original = app.state.stats
+    app.state.stats = hub = StatsHub(model, RETRY_WAIT)
+    try:
+        with TestClient(app) as client, client.websocket_connect("/ws/stats") as ws:
+            assert wait_until(lambda: len(hub.clients) == 1)
+            servicer.messages.put(make_stats("antes"))
+            assert ws.receive_json()["top"][0]["query"] == "antes"
+
+            server.stop(grace=None).wait()
+            assert ws.receive_json() == UNAVAILABLE
+            time.sleep(RETRY_WAIT * 5)  # várias tentativas falhadas
+
+            servicer = StatsGateway()
+            server, _ = start_server(servicer, port)
+            servicer.messages.put(make_stats("depois"))
+            # Logo a seguir ao aviso vem a mensagem nova: o aviso não se repetiu
+            assert ws.receive_json()["top"][0]["query"] == "depois"
+    finally:
+        app.state.stats = original
+        model.close()
+        server.stop(grace=None)
