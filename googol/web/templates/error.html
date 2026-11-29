@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{#
+    Página de erro, para os erros que não passam pelas rotas (página que não existe,
+    parâmetro inválido, erro inesperado). Variáveis dadas pelos handlers do routes.py:
+      status:  o código HTTP (404, 405, 422, 500, ...)
+      message: a explicação para o utilizador
+#}
+
+{% block title %}Erro {{ status }} - Googol{% endblock %}
+
+{% block content %}
+<h1>Erro {{ status }}</h1>
+<p class="error">{{ message }}</p>
+<p><a href="/">Voltar à página inicial</a></p>
+{% endblock %}

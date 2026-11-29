@@ -57,7 +57,11 @@ def test_uma_ligacao_a_gateway_para_toda_a_aplicacao():
 
 
 def test_pagina_que_nao_existe_da_404():
-    assert client.get("/nao-existe").status_code == 404
+    response = client.get("/nao-existe")
+    assert response.status_code == 404
+    # Página do Googol, e não o JSON do FastAPI
+    assert response.headers["content-type"].startswith("text/html")
+    assert "A página que procura não existe" in response.text
 
 
 # --- Indexar um URL ---------------------------------------------------------
@@ -250,3 +254,51 @@ def test_backlinks_com_a_gateway_em_baixo(fake):
     response = client.get("/backlinks", params={"url": "https://a.pt/"})
     assert response.status_code == 503
     assert "Nenhum barrel disponível" in response.text
+
+
+# --- Páginas de erro --------------------------------------------------------
+
+def test_ficheiro_estatico_que_nao_existe_tambem_da_a_pagina_de_erro():
+    response = client.get("/static/nao-existe.css")
+    assert response.status_code == 404
+    assert "Erro 404" in response.text
+
+
+def test_metodo_errado_da_405():
+    # /index-url só aceita o POST do formulário
+    response = client.get("/index-url")
+    assert response.status_code == 405
+    assert "Este endereço não aceita este tipo de pedido" in response.text
+
+
+def test_parametro_invalido_da_422(fake):
+    response = client.get("/search", params={"q": "coimbra", "page": "abc"})
+    assert response.status_code == 422
+    assert response.headers["content-type"].startswith("text/html")
+    assert "o número da página tem de ser um número inteiro" in response.text
+    # A rota nem chegou a correr
+    assert fake.calls == 0
+
+
+class BrokenGateway:
+    """Model que falha com uma exceção que nenhuma rota trata (um erro de programação)."""
+
+    def search(self, query, page=0):
+        raise RuntimeError("erro de programação simulado")
+
+
+def test_erro_inesperado_da_pagina_500_sem_traceback():
+    # raise_server_exceptions=False: o TestClient devolve a resposta do servidor em vez
+    # de lançar a exceção no teste, como faria um browser
+    broken_client = TestClient(app, raise_server_exceptions=False)
+    original = app.state.gateway
+    app.state.gateway = BrokenGateway()
+    try:
+        response = broken_client.get("/search", params={"q": "coimbra"})
+    finally:
+        app.state.gateway = original
+    assert response.status_code == 500
+    assert "Ocorreu um erro inesperado" in response.text
+    # O utilizador não vê o traceback nem a mensagem interna
+    assert "Traceback" not in response.text
+    assert "erro de programação simulado" not in response.text

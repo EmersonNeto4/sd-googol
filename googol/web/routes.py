@@ -8,10 +8,13 @@ numa pool de threads, por isso uma chamada gRPC que demore (ex.: a Gateway à
 espera de um barrel) não bloqueia os pedidos dos outros browsers.
 """
 import os
+import traceback
 
 from fastapi import APIRouter, Form, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from web.models import GatewayUnavailable
 
@@ -103,3 +106,57 @@ def backlinks(request: Request, url: str = ""):
         return templates.TemplateResponse(request, "backlinks.html", {"url": url, "error": str(e)},
                                           status_code=503)
     return templates.TemplateResponse(request, "backlinks.html", {"url": url, "backlinks": links})
+
+
+# ----------------------------------------------------------------------------
+# Páginas de erro
+#
+# Sem isto, o FastAPI responde aos erros com JSON (ex.: {"detail": "Not Found"}).
+# Os handlers são controllers como as rotas: recebem o erro e escolhem a view.
+# São registados na aplicação, no main.py (app.add_exception_handler).
+# ----------------------------------------------------------------------------
+
+# Explicação para o utilizador de cada código HTTP que pode chegar aqui
+ERROR_MESSAGES = {
+    404: "A página que procura não existe.",
+    405: "Este endereço não aceita este tipo de pedido.",
+}
+
+
+def http_error(request: Request, exc: StarletteHTTPException):
+    """Página de erro para os erros HTTP: página que não existe (404), método errado (405), ...
+
+    Também apanha os ``HTTPException`` do FastAPI, que são uma subclasse deste.
+    """
+    message = ERROR_MESSAGES.get(exc.status_code, "Não foi possível tratar o pedido.")
+    return templates.TemplateResponse(request, "error.html",
+                                      {"status": exc.status_code, "message": message},
+                                      status_code=exc.status_code, headers=exc.headers)
+
+
+def validation_error(request: Request, exc: RequestValidationError):
+    """Página de erro para um parâmetro inválido (422), ex.: ``/search?q=x&page=abc``.
+
+    O FastAPI converte os parâmetros para o tipo da função da rota (``page: int``);
+    quando não consegue, lança ``RequestValidationError`` antes de a rota correr.
+    """
+    return templates.TemplateResponse(
+        request, "error.html",
+        {"status": 422, "message": "O pedido tem um valor inválido (por exemplo, o número da "
+                                   "página tem de ser um número inteiro)."},
+        status_code=422)
+
+
+def unexpected_error(request: Request, exc: Exception):
+    """Página de erro para uma exceção que nenhuma rota tratou (500).
+
+    Não devia acontecer: todas as falhas previstas (Gateway em baixo, URL
+    inválido, ...) são tratadas nas rotas. Se acontecer, o utilizador vê uma
+    página do Googol em vez de um traceback, e o traceback fica no log do
+    servidor, para se poder corrigir o erro.
+    """
+    traceback.print_exception(exc)
+    return templates.TemplateResponse(
+        request, "error.html",
+        {"status": 500, "message": "Ocorreu um erro inesperado no servidor Web. Tente outra vez."},
+        status_code=500)
