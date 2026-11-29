@@ -1,0 +1,71 @@
+"""Servidor Web do Googol: cria a aplicação FastAPI e arranca-a com o uvicorn.
+
+Organização MVC do servidor Web (pasta ``web/``):
+
+- **models** (``models.py``): o acesso à Gateway por gRPC e os dados das páginas;
+- **views** (``templates/``): o HTML, em templates Jinja2, separado do Python;
+- **controllers** (``routes.py``): as rotas, que recebem o pedido do browser,
+  chamam o model e escolhem a view.
+
+Este módulo só junta as peças: lê a configuração, cria a ligação à Gateway
+(uma para todo o servidor, em ``app.state``), ativa as sessões e regista as
+rotas e os ficheiros estáticos (CSS e JavaScript).
+
+Arranque, a partir de ``googol/``::
+
+    python -m web.main
+
+O ``-m`` corre o módulo como parte do pacote ``web``; a pasta atual
+(``googol/``) entra no caminho do Python, por isso ``import config`` funciona
+como nos outros componentes.
+"""
+import os
+import secrets
+import sys
+
+import uvicorn
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.sessions import SessionMiddleware
+
+import config
+from web.models import Gateway
+from web.routes import router
+
+# Pasta deste ficheiro: os caminhos não dependem da pasta onde o servidor é arrancado
+WEB_DIR = os.path.dirname(os.path.abspath(__file__))
+
+cfg = config.load_config()
+try:
+    PORT = int(config.get(cfg, "WEB_PORT"))
+    RPC_TIMEOUT = float(config.get(cfg, "WEB_RPC_TIMEOUT"))
+    RETRIES = int(config.get(cfg, "WEB_RETRIES"))
+    RETRY_WAIT = float(config.get(cfg, "WEB_RETRY_WAIT"))
+except ValueError as e:
+    sys.exit(f"Erro: valor inválido na configuração do servidor Web: {e}")
+
+# O cookie da sessão é assinado com este segredo, para o browser não o poder alterar.
+# Sem segredo configurado, gera-se um aleatório: tudo funciona, mas as sessões
+# perdem-se quando o servidor reinicia (ver secrets.env.example).
+session_secret = config.optional(cfg, "WEB_SESSION_SECRET")
+if session_secret is None:
+    print("Aviso: sem WEB_SESSION_SECRET no secrets.env, as sessões perdem-se ao reiniciar")
+    session_secret = secrets.token_urlsafe(32)
+
+app = FastAPI(title="Googol")
+
+# Sessão por browser (ficha 4): guarda, por exemplo, o state e o token do OAuth do GitHub
+app.add_middleware(SessionMiddleware, secret_key=session_secret)
+
+# Âmbito de aplicação (ficha 4): uma só ligação à Gateway, partilhada por todos os pedidos
+app.state.gateway = Gateway(config.address(cfg, "gateway"), RPC_TIMEOUT, RETRIES, RETRY_WAIT)
+
+# Rotas (controllers) e ficheiros estáticos (o CSS e, mais tarde, o JavaScript do WebSocket)
+app.include_router(router)
+app.mount("/static", StaticFiles(directory=os.path.join(WEB_DIR, "static")), name="static")
+
+
+if __name__ == "__main__":
+    print(f"Servidor Web a escutar na porta {PORT}")
+    # Bind a 0.0.0.0: aceita ligações de outras máquinas (o browser da defesa, um telemóvel)
+    uvicorn.run(app, host="0.0.0.0", port=PORT)

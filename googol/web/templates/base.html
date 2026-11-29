@@ -1,0 +1,26 @@
+{#
+    Template base: o esqueleto comum a todas as páginas do Googol.
+    Cada página estende este template e preenche os blocos "title" e "content".
+    Nos templates usam-se comentários do Jinja2 e não comentários HTML: o Jinja2 tira-os
+    antes de enviar a página e não executa o que estiver lá dentro. Num comentário HTML,
+    as instruções do Jinja2 eram executadas na mesma.
+#}
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+    <meta charset="utf-8">
+    <!-- Sem esta linha, o telemóvel mostra a página como num ecrã de computador, em miniatura -->
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}Googol{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}">
+</head>
+<body>
+    <header>
+        <a href="/" class="logo">Googol</a>
+    </header>
+    <main>
+        {% block content %}{% endblock %}
+    </main>
+    <footer>Sistemas Distribuídos 2026/27 · Emerson Neto · Gonçalo Bento</footer>
+</body>
+</html>

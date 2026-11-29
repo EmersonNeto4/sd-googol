@@ -1,0 +1,40 @@
+"""Testes do servidor Web (``googol/web/main.py`` e ``routes.py``).
+
+Usam o ``TestClient`` do FastAPI, como a ficha 4: faz pedidos HTTP à
+aplicação sem arrancar o uvicorn nem abrir uma porta. Não é preciso nenhum
+componente do Googol a correr: a página inicial não fala com a Gateway.
+"""
+from fastapi.testclient import TestClient
+
+from web.main import app
+from web.models import Gateway
+
+client = TestClient(app)
+
+
+def test_pagina_inicial():
+    response = client.get("/")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert "<h1>Googol</h1>" in response.text
+
+
+def test_pagina_inicial_preparada_para_telemovel():
+    # Sem o viewport, o telemóvel mostra a página em miniatura
+    assert 'name="viewport"' in client.get("/").text
+
+
+def test_css_servido_como_ficheiro_estatico():
+    page = client.get("/").text
+    assert "/static/style.css" in page
+    response = client.get("/static/style.css")
+    assert response.status_code == 200
+    assert "text/css" in response.headers["content-type"]
+
+
+def test_uma_ligacao_a_gateway_para_toda_a_aplicacao():
+    assert isinstance(app.state.gateway, Gateway)
+
+
+def test_pagina_que_nao_existe_da_404():
+    assert client.get("/nao-existe").status_code == 404
