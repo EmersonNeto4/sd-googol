@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.middleware.sessions import SessionMiddleware
 
 from test_web_models import RETRIES, RETRY_WAIT, RPC_TIMEOUT, FakeGateway, start_server
 from web.main import app, ssl_options
@@ -396,6 +397,13 @@ def test_certificados_fora_do_git():
     # A chave privada nunca pode ir para o repositório
     gitignore = (Path(__file__).parent.parent / ".gitignore").read_text(encoding="utf-8")
     assert "googol/config/certs/" in gitignore
+
+
+def test_cookie_da_sessao_so_e_secure_com_https():
+    # Nos testes não há certificado: HTTP, por isso o cookie não pode exigir HTTPS
+    # (senão o browser nunca o enviaria). Com HTTPS, https_only=True (ver main.py).
+    session = next(m for m in app.user_middleware if m.cls is SessionMiddleware)
+    assert session.kwargs["https_only"] is False
 
 
 class ClosingGateway:

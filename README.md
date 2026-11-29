@@ -91,6 +91,38 @@ Todos os comandos correm a partir de `googol/`, cada um num terminal (ou noutra 
 
 Para começar com o estado limpo, apagar a pasta `googol/data/`.
 
+### HTTPS no servidor Web (opcional)
+
+Por omissão, o servidor Web usa HTTP. Para usar HTTPS, gera-se um certificado autoassinado (não é preciso instalar nada: o `openssl` vem com o macOS e o Linux, e no Windows está no Git Bash) e preenchem-se duas chaves do `googol.env`.
+
+1. A partir de `googol/`, na máquina do servidor Web, trocar `<IP desta máquina>` pelo IP pelo qual os browsers chegam a ela (macOS: `ipconfig getifaddr en0`; Linux: `hostname -I`; Windows: `ipconfig`):
+
+   ```bash
+   mkdir -p config/certs
+   openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
+     -keyout config/certs/key.pem -out config/certs/cert.pem \
+     -subj "/CN=googol" \
+     -addext "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:<IP desta máquina>"
+   ```
+
+   | Opção | Para quê |
+   |---|---|
+   | `req -x509` | Cria logo um certificado (em vez de um pedido para uma autoridade assinar): é autoassinado |
+   | `-newkey rsa:2048 -nodes` | Gera uma chave privada RSA de 2048 bits, sem palavra-passe (o servidor arranca sem pedir nada) |
+   | `-days 365` | O certificado é válido durante um ano |
+   | `-keyout`, `-out` | Onde ficam a chave privada e o certificado. A pasta `config/certs/` está no `.gitignore`: a chave nunca vai para o Git |
+   | `-subj "/CN=googol"` | O nome do certificado, sem as perguntas interativas do `openssl` |
+   | `-addext "subjectAltName=..."` | Os nomes e IPs pelos quais o servidor é aberto. O browser compara-os com o endereço escrito; sem o IP da máquina, outra máquina ou um telemóvel não o aceitavam |
+
+2. No `googol.env` (ou em variáveis de ambiente com o mesmo nome):
+
+   ```
+   WEB_SSL_CERTFILE=config/certs/cert.pem
+   WEB_SSL_KEYFILE=config/certs/key.pem
+   ```
+
+3. Arrancar o servidor Web como antes (`python -m web.main`): a mensagem diz `(https)`. Abrir `https://<IP desta máquina>:8000`. Como o certificado não foi assinado por uma autoridade reconhecida, o browser avisa na primeira vez ("A ligação não é privada"): escolher "Avançado" e "Avançar". A ligação fica cifrada na mesma. Com HTTPS, as estatísticas passam a usar `wss://` sozinhas, e o servidor deixa de responder por `http://`.
+
 ### Testes
 
 A partir da raiz do projeto, com o ambiente ativo e o código gRPC gerado:
