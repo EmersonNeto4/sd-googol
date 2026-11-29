@@ -30,6 +30,11 @@ header {
     text-decoration: none;
 }
 
+/* A caixa de pesquisa do cabeçalho fica por baixo do logótipo */
+form.search {
+    margin-top: 0.5rem;
+}
+
 footer {
     margin-top: 3rem;
     padding-top: 1rem;
@@ -64,6 +69,44 @@ button {
 
 .error {
     color: #c01c28;
+}
+
+/* Resultados da pesquisa */
+.summary {
+    color: #666;
+}
+
+.results {
+    padding-left: 1.5rem;
+}
+
+.results li {
+    margin-bottom: 1.25rem;
+}
+
+.results .title {
+    font-size: 1.1rem;
+}
+
+.results .url {
+    color: #26a269;
+    font-size: 0.9rem;
+    overflow-wrap: anywhere;
+}
+
+.results .quote {
+    margin: 0.25rem 0;
+}
+
+.results .links {
+    font-size: 0.9rem;
+    color: #666;
+}
+
+/* Anterior à esquerda, seguinte à direita */
+.pages {
+    display: flex;
+    justify-content: space-between;
 }
 
 /* URLs longos partem a linha em vez de alargarem a página no telemóvel */

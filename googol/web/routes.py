@@ -10,12 +10,15 @@ espera de um barrel) não bloqueia os pedidos dos outros browsers.
 import os
 
 from fastapi import APIRouter, Form, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from web.models import GatewayUnavailable
 
 router = APIRouter()
+
+# Maior número de página aceite: o maior int32, o tipo do campo page no googol.proto
+MAX_PAGE = 2**31 - 1
 
 # Os templates (views) estão em web/templates/, ao lado deste ficheiro
 templates = Jinja2Templates(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates"))
@@ -50,3 +53,26 @@ def index_url(request: Request, url: str = Form("")):
         return templates.TemplateResponse(request, "index.html", {"error": str(e), "url": url},
                                           status_code=503)
     return templates.TemplateResponse(request, "index.html", {"message": f"URL enviado para indexar: {url}"})
+
+
+@router.get("/search", response_class=HTMLResponse)
+def search(request: Request, q: str = "", page: int = 1):
+    """Resultados da pesquisa ``q``, 10 de cada vez, ordenados pelas ligações recebidas.
+
+    O número da página no URL começa em 1 (é o que o utilizador vê); o
+    ``SearchRequest`` começa em 0, por isso a rota subtrai 1. Uma página menor
+    do que 1 conta como a primeira. Cada página é um pedido novo à Gateway,
+    que só conta a primeira para o top 10.
+    """
+    if not q.strip():
+        # Pesquisa vazia: não há nada para mostrar, volta à página inicial
+        return RedirectResponse("/", status_code=303)
+    # O page do SearchRequest é um int32 no .proto: um número maior (ex.: page=99999999999
+    # escrito no URL) fazia o protobuf lançar ValueError. Fica uma página que não existe.
+    page = min(max(page, 1), MAX_PAGE)
+    try:
+        result = request.app.state.gateway.search(q, page - 1)
+    except GatewayUnavailable as e:
+        return templates.TemplateResponse(request, "results.html", {"q": q, "error": str(e)},
+                                          status_code=503)
+    return templates.TemplateResponse(request, "results.html", {"q": q, "search": result})

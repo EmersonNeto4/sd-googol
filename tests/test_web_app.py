@@ -107,3 +107,86 @@ def test_html_no_url_nao_e_executado(fake):
     response = client.post("/index-url", data={"url": "https://a.pt/<script>alert(1)</script>"})
     assert "<script>alert(1)</script>" not in response.text
     assert "&lt;script&gt;" in response.text
+
+
+# --- Pesquisa ---------------------------------------------------------------
+
+def test_caixa_de_pesquisa_em_todas_as_paginas():
+    page = client.get("/").text
+    assert 'action="/search"' in page
+    assert 'name="q"' in page
+
+
+def test_pesquisa_mostra_a_primeira_pagina(fake):
+    response = client.get("/search", params={"q": "universidade coimbra"})
+    assert response.status_code == 200
+    # O número da página no URL começa em 1; no SearchRequest, em 0
+    assert fake.requests[0].page == 0
+    assert list(fake.requests[0].terms) == ["universidade", "coimbra"]
+    assert response.text.count('class="title"') == 10
+    assert "25 resultado(s), página 1 de 3" in response.text
+    # Título, URL, citação e ligações recebidas de cada resultado
+    assert 'href="https://a.pt/0"' in response.text
+    assert "Página 0" in response.text
+    assert "citação" in response.text
+    assert "25 ligação(ões) recebida(s)" in response.text
+    # Só há "seguinte", para a página 2
+    assert "Seguinte" in response.text
+    assert "Anterior" not in response.text
+    assert "q=universidade%20coimbra&page=2" in response.text
+
+
+def test_pesquisa_mantem_os_termos_na_caixa(fake):
+    response = client.get("/search", params={"q": "coimbra"})
+    assert 'value="coimbra"' in response.text
+
+
+def test_pesquisa_ultima_pagina(fake):
+    response = client.get("/search", params={"q": "coimbra", "page": 3})
+    assert fake.requests[0].page == 2
+    assert response.text.count('class="title"') == 5
+    # A numeração continua: a página 3 começa no resultado 21
+    assert 'start="21"' in response.text
+    assert "Anterior" in response.text
+    assert "Seguinte" not in response.text
+
+
+def test_pesquisa_sem_resultados(fake):
+    fake.total = 0
+    response = client.get("/search", params={"q": "nada"})
+    assert response.status_code == 200
+    assert "Nenhuma página contém todos os termos" in response.text
+
+
+@pytest.mark.parametrize("page", [99, 99999999999])
+def test_pesquisa_pagina_que_nao_existe(fake, page):
+    # Inclui um número maior do que um int32, que o protobuf não aceitava
+    response = client.get("/search", params={"q": "coimbra", "page": page})
+    assert response.status_code == 200
+    assert "Esta página não existe: a pesquisa tem 3 página(s)" in response.text
+
+
+@pytest.mark.parametrize("page", [0, -5])
+def test_pesquisa_pagina_menor_do_que_1_e_a_primeira(fake, page):
+    client.get("/search", params={"q": "coimbra", "page": page})
+    assert fake.requests[0].page == 0
+
+
+def test_pesquisa_vazia_volta_ao_inicio(fake):
+    response = client.get("/search", params={"q": "   "}, follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+    assert fake.calls == 0
+
+
+def test_pesquisa_com_caracteres_especiais_nos_links(fake):
+    # Sem o urlencode, o & partia o URL da página seguinte em dois parâmetros
+    response = client.get("/search", params={"q": "a&b"})
+    assert "q=a%26b&page=2" in response.text
+
+
+def test_pesquisa_com_a_gateway_em_baixo(fake):
+    fake.fail_times = RETRIES
+    response = client.get("/search", params={"q": "coimbra"})
+    assert response.status_code == 503
+    assert "Nenhum barrel disponível" in response.text
