@@ -190,3 +190,63 @@ def test_pesquisa_com_a_gateway_em_baixo(fake):
     response = client.get("/search", params={"q": "coimbra"})
     assert response.status_code == 503
     assert "Nenhum barrel disponível" in response.text
+
+
+# --- Páginas que apontam para um URL ----------------------------------------
+
+def test_cada_resultado_tem_o_link_para_as_paginas_que_apontam_para_ele(fake):
+    response = client.get("/search", params={"q": "coimbra"})
+    # O URL do resultado vai codificado: o ":" passa a %3A
+    assert 'href="/backlinks?url=https%3A//a.pt/0"' in response.text
+    assert response.text.count('href="/backlinks?url=') == 10
+
+
+def test_link_do_resultado_chega_a_gateway_com_o_url_certo(fake):
+    # Ida e volta: o href do resultado, pedido tal como o browser o pediria
+    page = client.get("/search", params={"q": "coimbra"}).text
+    href = page.split('href="/backlinks?url=')[1].split('"')[0]
+    client.get("/backlinks?url=" + href)
+    assert fake.requests[-1].url == "https://a.pt/0"
+
+
+def test_backlinks_mostra_a_lista(fake):
+    response = client.get("/backlinks", params={"url": "https://a.pt/"})
+    assert response.status_code == 200
+    assert fake.requests[0].url == "https://a.pt/"
+    assert "2 página(s)" in response.text
+    assert '<a href="https://b.pt/">https://b.pt/</a>' in response.text
+    assert '<a href="https://c.pt/">https://c.pt/</a>' in response.text
+
+
+def test_backlinks_url_com_parametros(fake):
+    # O ? e o & do URL não se perdem pelo caminho
+    client.get("/backlinks", params={"url": "https://a.pt/?x=1&y=2"})
+    assert fake.requests[0].url == "https://a.pt/?x=1&y=2"
+
+
+def test_backlinks_sem_nenhuma_pagina(fake):
+    fake.backlinks = []
+    response = client.get("/backlinks", params={"url": "https://a.pt/"})
+    assert response.status_code == 200
+    assert "Nenhuma página conhecida aponta para este URL" in response.text
+
+
+def test_backlinks_sem_url_volta_ao_inicio(fake):
+    response = client.get("/backlinks", follow_redirects=False)
+    assert response.status_code == 303
+    assert fake.calls == 0
+
+
+def test_backlinks_recusa_o_que_nao_e_um_endereco_web(fake):
+    # Um link preparado com javascript: não pode virar um link clicável na página
+    response = client.get("/backlinks", params={"url": "javascript:alert(1)"})
+    assert response.status_code == 400
+    assert 'href="javascript:' not in response.text
+    assert fake.calls == 0
+
+
+def test_backlinks_com_a_gateway_em_baixo(fake):
+    fake.fail_times = RETRIES
+    response = client.get("/backlinks", params={"url": "https://a.pt/"})
+    assert response.status_code == 503
+    assert "Nenhum barrel disponível" in response.text

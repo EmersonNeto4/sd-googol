@@ -76,3 +76,30 @@ def search(request: Request, q: str = "", page: int = 1):
         return templates.TemplateResponse(request, "results.html", {"q": q, "error": str(e)},
                                           status_code=503)
     return templates.TemplateResponse(request, "results.html", {"q": q, "search": result})
+
+
+@router.get("/backlinks", response_class=HTMLResponse)
+def backlinks(request: Request, url: str = ""):
+    """Lista das páginas que têm uma ligação para ``url``.
+
+    É a opção associada a cada resultado da pesquisa: o link "ver páginas" do
+    ``results.html`` traz o URL do resultado neste parâmetro.
+    """
+    url = url.strip()
+    if not url:
+        return RedirectResponse("/", status_code=303)
+    # Só endereços web, como no indexar: todos os URLs do índice são assim. O template
+    # mostra este URL como link, e um "javascript:..." vindo de um link preparado por
+    # outra pessoa seria executado no browser de quem clicasse (o escape do Jinja2 não
+    # impede isso, porque não há HTML para escapar).
+    if not (url.startswith("http://") or url.startswith("https://")):
+        return templates.TemplateResponse(
+            request, "backlinks.html",
+            {"url": url, "error": "O URL tem de começar por http:// ou https://"},
+            status_code=400)
+    try:
+        links = request.app.state.gateway.backlinks(url)
+    except GatewayUnavailable as e:
+        return templates.TemplateResponse(request, "backlinks.html", {"url": url, "error": str(e)},
+                                          status_code=503)
+    return templates.TemplateResponse(request, "backlinks.html", {"url": url, "backlinks": links})

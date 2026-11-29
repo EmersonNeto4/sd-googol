@@ -5,8 +5,8 @@
       search: um web.models.SearchPage (results, total, page a começar em 0, pages,
               has_previous, has_next), ou nada se a Gateway falhou
       error:  o motivo, se a Gateway falhou
-    Os links de página levam os termos com o filtro urlencode: "a&b" passa a "a%26b",
-    senão o & partia o URL em dois parâmetros.
+    Os links levam os termos (e o URL de cada resultado) com o filtro urlencode: "a&b" passa
+    a "a%26b", senão o & partia o URL em dois parâmetros.
 #}
 
 {% block title %}{{ q }} - Googol{% endblock %}
@@ -29,7 +29,10 @@
             <a href="{{ result.url }}" class="title">{{ result.title or "(sem título)" }}</a>
             <div class="url">{{ result.url }}</div>
             <p class="quote">{{ result.quote }}</p>
-            <div class="links">{{ result.backlink_count }} ligação(ões) recebida(s)</div>
+            {# A opção associada a cada resultado (enunciado, requisito 5): as páginas que apontam para ele #}
+            <div class="links">
+                <a href="/backlinks?url={{ result.url|urlencode }}">{{ result.backlink_count }} ligação(ões) recebida(s) · ver páginas</a>
+            </div>
         </li>
     {% endfor %}
     </ol>

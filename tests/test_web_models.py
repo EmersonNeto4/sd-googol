@@ -49,6 +49,7 @@ class FakeGateway(googol_pb2_grpc.GatewayServicer):
         self.total = total
         self.fail_times = fail_times
         self.delay = delay  # segundos de espera antes de responder (Gateway lenta)
+        self.backlinks = ["https://b.pt/", "https://c.pt/"]  # resposta do GetBacklinks
         self.calls = 0
         self.requests = []
 
@@ -77,10 +78,10 @@ class FakeGateway(googol_pb2_grpc.GatewayServicer):
         return googol_pb2.SearchResponse(results=results, total=self.total)
 
     def GetBacklinks(self, request, context):
-        """Duas páginas apontam para qualquer URL."""
+        """As páginas da lista ``backlinks`` apontam para qualquer URL."""
         self._maybe_fail(context)
         self.requests.append(request)
-        return googol_pb2.UrlList(urls=["https://b.pt/", "https://c.pt/"])
+        return googol_pb2.UrlList(urls=self.backlinks)
 
 
 @pytest.fixture

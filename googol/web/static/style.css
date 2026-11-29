@@ -103,6 +103,15 @@ button {
     color: #666;
 }
 
+.results .links a {
+    color: inherit;
+}
+
+/* Páginas que apontam para um URL */
+.backlinks li {
+    margin-bottom: 0.5rem;
+}
+
 /* Anterior à esquerda, seguinte à direita */
 .pages {
     display: flex;
