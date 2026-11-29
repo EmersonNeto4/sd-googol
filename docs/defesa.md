@@ -216,6 +216,30 @@ O **tamanho do índice** nas estatísticas é o **número de palavras** do barre
 
 ---
 
+## Servidor Web (Meta 2)
+
+### Estrutura, páginas e WebSocket (Gonçalo)
+
+| Decisão | Porquê | Alternativa rejeitada |
+|---|---|---|
+| MVC em `googol/web/`: `models.py` (acesso à Gateway), `templates/` (views Jinja2), `routes.py` (controllers); o `main.py` só junta as peças | É a separação pedida pelo enunciado e pela checklist (HTML separado do Python, -5), com os nomes da ficha 4 | Rotas a montar o HTML em strings; tudo num só ficheiro |
+| Uma só instância do model `Gateway` (um canal gRPC) em `app.state`, partilhada por todos os pedidos | Os canais gRPC podem ser usados por várias threads ao mesmo tempo; é o âmbito de aplicação da ficha 4 | Abrir um canal por pedido (ligação nova a cada página, sem ganho) |
+| Rotas com `def` e o stub gRPC normal (bloqueante) | O FastAPI corre as rotas `def` numa pool de threads, por isso um pedido lento à Gateway não bloqueia os outros browsers. É o mesmo gRPC da Meta 1 | `async def` com `grpc.aio`: outra API do gRPC para aprender e defender, sem ganho com poucos utilizadores. `async def` com o stub bloqueante seria pior: bloqueava o servidor inteiro durante cada pedido |
+| O model lança `GatewayUnavailable` quando a Gateway falha em todas as tentativas | A rota precisa de saber que falhou para escolher a página de erro: nunca chega um erro 500 ao browser (checklist: sem exceções, -5) | Devolver `None` como o `call` do `client.py`: cada rota teria de testar o `None`, e esquecer um dava um erro 500 |
+| Retry no model: `WEB_RETRIES=3` com `WEB_RETRY_WAIT=1` s; `WEB_RPC_TIMEOUT=12` s em cada tentativa | Com a Gateway em baixo, o gRPC falha logo, por isso a página de erro aparece em cerca de 3 s. O timeout de 12 s é o do cliente, pelo mesmo motivo: tem de ser maior do que `GATEWAY_RPC_TIMEOUT` vezes o número de barrels | Os 10 x 2 s do cliente de consola: no browser, 20 s à espera de uma página é demasiado |
+| A pesquisa envia os termos separados por espaços; a limpeza (minúsculas, stopwords, pontuação) é feita pela Gateway | O `tokenize` já está na Gateway para qualquer cliente (decisão da Meta 1); a Web não repete regras | Limpar os termos também no servidor Web |
+| O número de páginas (`math.ceil(total / 10)`) e o "há anterior/seguinte" ficam no model (`SearchPage`) | O template só mostra; não tem contas | Calcular no template |
+| Caminhos dos templates e do `static/` calculados a partir de `__file__` | O servidor funciona seja qual for a pasta de onde é arrancado | O caminho relativo da ficha 4 (`"app/templates"`), que só funciona a partir de uma pasta |
+| `SessionMiddleware` com o segredo `WEB_SESSION_SECRET` do `secrets.env`; sem ele, gera um aleatório ao arrancar | O Emerson guarda na sessão o `state` e o token do OAuth. Sem `secrets.env`, a pesquisa continua a funcionar; só se perdem as sessões ao reiniciar | Terminar com um erro se faltar; um segredo fixo no código (como o `"!secret"` da ficha 4), que ia para o Git |
+| `TemplateResponse(request, "x.html", {...})` | É a assinatura do Starlette 1.x instalado; a da ficha 4 (`TemplateResponse("x.html", {"request": request})`) já não existe | — |
+| Nos templates, comentários do Jinja2 e não comentários HTML | O Jinja2 executa o que está dentro de um comentário HTML: um `extends` de exemplo no `base.html` fez o template estender-se a si próprio (recursão infinita) | Comentários HTML |
+| Os testes usam o `httpx`, apesar do aviso do Starlette a recomendar o `httpx2` | Funciona, e o aviso não afeta nada; evita uma dependência nova só por causa de um aviso | Trocar já para o `httpx2` |
+| (Fase 2) Páginas montadas no servidor com Jinja2 e links GET (`/search?q=...&page=2`, `/backlinks?url=...`); JavaScript só para o WebSocket | MVC mais simples; os links podem ser guardados e funcionam no telemóvel. O AJAX é opcional no enunciado | AJAX com uma API em JSON ao lado das páginas |
+| (Fase 3) Uma só subscrição `SubscribeStats` por servidor Web, numa thread, reenviada a todos os browsers; quem se liga recebe logo a última | Cada stream aberto ocupa uma thread da Gateway (20 no total): uma subscrição por browser esgotava-as com cerca de 20 browsers. É o padrão do `receive_stats` do cliente | Uma subscrição por browser |
+| (Fase 3) Mensagens do WebSocket em JSON simples | Há um só tópico (as estatísticas); o JSON é fácil de explicar e de ler no JavaScript | STOMP montado à mão como na ficha 6: só compensa com vários tópicos |
+
+---
+
 ## Perguntas e respostas para a defesa
 
 A defesa é individual: cada um tem de saber responder a **todas**, não só às da sua parte. As respostas descrevem o desenho decidido. Quando a implementação mudar alguma coisa, a resposta é atualizada no mesmo PR. *(Em aberto)* marca o que ainda não decidimos.
@@ -293,6 +317,18 @@ A defesa é individual: cada um tem de saber responder a **todas**, não só às
 - **Porque é que compara listas em vez de pedir "tudo o que mudou depois de t1"?** Pedir por tempo obriga a relógios sincronizados entre máquinas diferentes, o que não está garantido. Comparar listas de URLs e hashes não depende dos relógios.
 - **Para que serve o hash no `PageDigest`?** Para saber se uma página que os dois barrels têm é igual nos dois. Se foi reindexada e mudou, o hash é diferente e o barrel pede-a outra vez. Todos os barrels calculam o hash da mesma forma: SHA-256 de um JSON com o título, a citação, as palavras e os links ordenados. Não se usa o `hash()` do Python porque muda de processo para processo (`PYTHONHASHSEED`), e dois barrels dariam hashes diferentes à mesma página.
 - **E um barrel novo, sem ficheiro?** Faz o mesmo: como não tem nenhuma página, pede todas. É o extra "um barrel novo sincroniza-se com os existentes".
+
+### Servidor Web (Meta 2)
+
+- **O que é o MVC no nosso servidor Web?** O *model* é o `models.py`: a classe `Gateway`, o único sítio que usa o gRPC, e os dados das páginas (`SearchPage`). As *views* são os templates Jinja2 em `templates/`, só HTML. Os *controllers* são as rotas do `routes.py`: recebem o pedido, chamam o model e escolhem a view.
+- **Com quem fala o servidor Web?** Só com a Gateway, por gRPC, como o cliente de consola. Usa os mesmos métodos remotos (`IndexUrl`, `Search`, `GetBacklinks`, `SubscribeStats`), por isso a Web e a consola veem a mesma informação, e as pesquisas feitas nas duas contam para o mesmo top 10. Nunca fala com os barrels nem com a Queue: isso continua a ser trabalho da Gateway (balanceamento, failover).
+- **Porque é que há uma só ligação à Gateway para todos os browsers?** Os canais gRPC podem ser usados por várias threads ao mesmo tempo. Abrir uma ligação por pedido só gastava tempo. Fica em `app.state`, o âmbito de aplicação da ficha 4.
+- **O que acontece se a Gateway estiver em baixo?** O servidor Web arranca na mesma, porque o canal gRPC só liga no primeiro pedido. Num pedido, o model tenta 3 vezes (`WEB_RETRIES`), com 1 s entre tentativas; se todas falharem, lança `GatewayUnavailable`, e a rota mostra uma página de erro com o motivo (a página de erro chega na Fase 2). Nunca aparece um erro 500 nem uma exceção por tratar.
+- **Porque é que as rotas são `def` e não `async def`?** O FastAPI corre as rotas `def` numa pool de threads, por isso um pedido que espera pela Gateway só ocupa uma thread, e os outros browsers continuam a ser atendidos. Uma rota `async def` corre no ciclo de eventos: com o stub gRPC normal, bloqueava o servidor inteiro enquanto esperava.
+- **Como chega à página o browser da outra máquina (ou um telemóvel)?** O uvicorn faz bind a `0.0.0.0`, por isso aceita ligações em todas as interfaces da máquina. O browser abre `http://<IP da máquina do servidor Web>:WEB_PORT`. Do lado do servidor Web, o endereço da Gateway vem do `GATEWAY_HOST` no `googol.env`: nada está no código.
+- **Para que serve o `SessionMiddleware`?** Guarda dados de cada browser num cookie assinado com `WEB_SESSION_SECRET`: o browser vê o cookie, mas não o pode alterar sem a assinatura deixar de bater certo. É lá que o fluxo OAuth guarda o `state` (contra CSRF) e o token do GitHub. O segredo está no `secrets.env`, fora do Git.
+- **Para que serve o `base.html`?** É o esqueleto comum (cabeçalho, rodapé, CSS, viewport). Cada página faz `extends` e só preenche o bloco `content`, por isso o HTML não se repete de página para página.
+- **Como é que a página funciona no telemóvel?** A linha `<meta name="viewport">` diz ao telemóvel para usar a largura real do ecrã, em vez de mostrar uma página de computador em miniatura. O CSS usa uma só coluna com largura máxima, e os URLs longos partem a linha.
 
 ---
 

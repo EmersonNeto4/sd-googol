@@ -154,3 +154,85 @@ O contrato gRPC, os testes de falhas e este relatório foram feitos em conjunto.
 - Um barrel vivo que falhe sempre o `StorePage` (ex.: disco cheio) continua na lista da Gateway e para a indexação: todos os URLs dão `FailUrl`. Preferimos isto a ter barrels diferentes sem ninguém saber.
 - O downloader envia aos barrels um de cada vez: com muitos barrels, ou com um barrel lento, o envio em paralelo seria mais rápido.
 - Sites com proteção contra robôs (ex.: `https://www.marvel.com/`, que responde 403 a crawlers) não podem ser indexados: o URL volta à fila e a Queue desiste dele ao fim das tentativas. O cliente só fica a saber que o URL entrou na fila; não é avisado quando a indexação falha, porque esta acontece mais tarde, nos downloaders.
+
+---
+
+# Googol — Relatório da Meta 2 (rascunho)
+
+<!--
+NOTAS PARA NÓS (comentários HTML: não aparecem no documento final)
+
+- Rascunho da Meta 2, com as mesmas regras do da Meta 1: aqui não se corta nada; o relatório
+  final (~1200 palavras) é redigido a partir daqui no fim.
+- Estrutura da secção 6.1 do enunciado e da checklist da Meta 2 (pontos do relatório):
+    1. Arquitetura: models, views, controllers, processos, threads, sockets, organização ... 2 pontos
+       (inclui a integração do FastAPI com o servidor gRPC da Meta 1)
+    2. Integração de WebSockets com o FastAPI e o gRPC ................................. 2 pontos
+    3. Integração de REST WebServices (com OAuth 2.0) .................................. 2 pontos
+    4. Distribuição de tarefas ........................................................... 1 ponto
+    5. Testes (tabela com descrição e pass/fail) ......................................... 2 pontos
+- Texto marcado com [RASCUNHO] descreve o desenho decidido; confirmar quando estiver implementado.
+-->
+
+## 1. Arquitetura de software
+
+O servidor Web é mais um cliente da Gateway, ao lado do cliente de consola da Meta 1. O browser fala com o servidor Web por HTTP; o servidor Web fala com a Gateway por gRPC, com os mesmos métodos remotos do cliente de consola, por isso os dois veem a mesma informação. Nunca fala com os barrels nem com a Queue.
+
+```mermaid
+flowchart LR
+    B["Browser"] -->|"HTTP (páginas)<br/>WebSocket (estatísticas)"| W["Servidor Web<br/>(FastAPI)"]
+    C["Cliente de consola"] -->|gRPC| G["Gateway"]
+    W -->|"gRPC: IndexUrl, Search,<br/>GetBacklinks, SubscribeStats"| G
+    W -->|REST| GH["GitHub API"]
+    W -->|REST| AI["API de IA"]
+    G --> R["Barrels, Queue, Downloaders<br/>(Meta 1)"]
+```
+
+**MVC** (pasta `googol/web/`):
+
+| Parte | Onde | O que faz |
+|---|---|---|
+| Model | `models.py` | Classe `Gateway`: o único sítio que usa o gRPC. Métodos `index_url`, `search` e `backlinks`, com retry. A dataclass `SearchPage` leva ao template uma página de resultados já com o número de páginas |
+| Views | `templates/` | HTML em templates Jinja2, separado do Python. O `base.html` é o esqueleto comum (cabeçalho, rodapé, CSS); cada página estende-o |
+| Controllers | `routes.py` | As rotas: recebem o pedido do browser, chamam o model e escolhem a view |
+
+O `main.py` junta as peças: lê a configuração, cria a ligação à Gateway, ativa as sessões e regista as rotas e a pasta `static/` (CSS e JavaScript).
+
+**Processos, threads e sockets:**
+
+- O servidor Web é um processo (`python -m web.main`), servido pelo uvicorn. Escuta HTTP em `0.0.0.0:WEB_PORT`, por isso aceita browsers de outras máquinas e de telemóveis.
+- As rotas são funções normais (`def`): o FastAPI corre cada pedido numa thread de uma pool, e uma chamada gRPC demorada não bloqueia os outros browsers.
+- Há uma só ligação gRPC (um canal HTTP/2 sobre TCP) à Gateway, criada no arranque e guardada em `app.state` (âmbito de aplicação, como na ficha 4). Os canais gRPC podem ser usados por várias threads ao mesmo tempo. O canal só liga no primeiro pedido, por isso o servidor Web arranca mesmo com a Gateway em baixo.
+- [RASCUNHO] Uma thread mantém aberta a subscrição `SubscribeStats` à Gateway e reenvia cada mensagem aos browsers por WebSocket (secção 2).
+
+**Configuração:** as chaves `WEB_*` no `googol.env` (porta, timeout, tentativas). O segredo das sessões (`WEB_SESSION_SECRET`) fica no `secrets.env`, fora do Git; sem ele, o servidor gera um aleatório ao arrancar.
+
+**Integração com o servidor gRPC da Meta 1:** o model repete cada pedido até `WEB_RETRIES` vezes, como o `call` do cliente de consola. Se todas as tentativas falharem, lança `GatewayUnavailable`, e a rota mostra uma página de erro em vez de um erro 500. [RASCUNHO] A página de erro chega na Fase 2.
+
+## 2. WebSockets
+
+[RASCUNHO] Uma só subscrição `SubscribeStats` por servidor Web, mantida numa thread. Cada mensagem `Stats` é convertida em JSON e enviada a todos os browsers ligados ao WebSocket; um browser que se liga recebe logo a última. A Gateway só envia quando algo muda, por isso o browser também só recebe quando algo muda (server push, sem refresh nem polling). Uma subscrição por browser ocupava uma thread da Gateway por cada browser aberto.
+
+## 3. Integração REST (GitHub com OAuth 2.0, IA)
+
+<!-- Emerson (#51, #52). Já existe o googol/web/github_api.py (PR #57). -->
+
+## 4. Distribuição de tarefas
+
+| Emerson Neto | Gonçalo Bento |
+|---|---|
+| GitHub com OAuth 2.0 (indexar 5 ficheiros com `/search/code`) e análise por IA via REST | Servidor Web FastAPI (MVC), páginas Web e estatísticas por WebSocket |
+
+Os testes, o relatório e o README são feitos em conjunto.
+
+## 5. Testes
+
+<!-- Uma linha por teste. Pass/Fail com a data em que foi corrido. W = Web (Meta 2). -->
+
+| # | Teste | Como | Resultado esperado | Pass/Fail |
+|---|---|---|---|---|
+| W1 | Servidor Web arranca e serve a página inicial | `python -m web.main` a partir de `googol/`; pedir `/` e `/static/style.css` | 200 nos dois, com o HTML do template e o CSS | Pass (29/11) |
+| W2 | Servidor Web acessível de fora da máquina | Pedir `/` pelo IP da rede local, e não por `127.0.0.1` | 200: o bind a `0.0.0.0` aceita ligações de outras máquinas | Pass (29/11): pelo IP da rede local da própria máquina. Falta repetir a partir de outra máquina (T17 da Meta 2) |
+| W3 | Arranque sem `secrets.env` | Arrancar o servidor Web sem o ficheiro de segredos | Arranca, com um aviso de que as sessões se perdem ao reiniciar | Pass (29/11) |
+| W4 | Testes unitários do model | `python -m pytest tests/test_web_models.py`: 9 testes com uma Gateway falsa por gRPC (pesquisa e páginas, indexar, backlinks, retry, desistir ao fim das tentativas, Gateway em baixo, `WEB_RETRIES=0`) | Todos passam; nenhuma falha da Gateway chega como exceção por tratar | Pass (29/11) |
+| W5 | Testes unitários da aplicação | `python -m pytest tests/test_web_app.py`: 5 testes com o `TestClient` (página inicial, viewport para telemóvel, CSS, uma só ligação à Gateway, 404) | Todos passam | Pass (29/11) |
