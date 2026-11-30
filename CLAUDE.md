@@ -84,7 +84,9 @@ Fichas das aulas práticas em [aulas/](aulas/), com os enunciados em `docs/ficha
 - **Tem de ser possível apagar os dados de teste** e arrancar com o estado limpo.
 - **O código corre em Python 3.10 ou superior.** Cada dependência nova é acrescentada ao `requirements.txt`.
 - **O `README.md` tem de chegar para instalar e executar o projeto** sem nenhum de nós presente: ordem de arranque, configuração e comandos. Atualizar o README sempre que um componente muda a forma de arrancar.
-- **Relatório com cerca de 1200 palavras no máximo.** Tem de incluir: arquitetura, RPC e failover, replicação e multicast fiável, distribuição de tarefas, e tabela de testes (descrição + pass/fail).
+- **Relatório com cerca de 1200 palavras no máximo**, com a tabela de testes (descrição + pass/fail). O que tem de incluir depende da meta:
+  - **Meta 1:** arquitetura, RPC e failover, replicação e multicast fiável, distribuição de tarefas e testes.
+  - **Meta 2:** arquitetura (models, views, controllers, processos, threads e sockets, e a integração do FastAPI com o servidor gRPC), WebSockets e a sua integração com o gRPC, integração REST (com OAuth 2.0), distribuição de tarefas e testes.
 
 ## 6. Documentação
 
