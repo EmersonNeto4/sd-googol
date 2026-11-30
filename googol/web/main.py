@@ -69,7 +69,9 @@ async def lifespan(app):
     """
     app.state.stats.start(asyncio.get_running_loop())
     yield
-    app.state.stats.stop()
+    # O stop() espera pela thread (join): numa thread à parte, para não parar o
+    # ciclo de eventos enquanto espera
+    await asyncio.to_thread(app.state.stats.stop)
     app.state.gateway.close()
 
 
