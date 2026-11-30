@@ -98,7 +98,18 @@ def test_indexar_tira_os_espacos_a_volta(fake):
     assert fake.requests[0].url == "https://www.uc.pt/"
 
 
-@pytest.mark.parametrize("url", ["www.uc.pt", "ftp://a.pt/", "", "   "])
+INVALID_URLS = [
+    "www.uc.pt", "ftp://a.pt/", "", "   ",
+    "http://",                   # sem máquina
+    "http:///caminho",           # sem máquina
+    "https://:80/",              # só a porta, sem máquina
+    "http://exa mple.com/",      # espaço no meio
+    "http://[::1",               # IPv6 sem o ], o urlparse lança ValueError
+    "javascript:alert(1)",
+]
+
+
+@pytest.mark.parametrize("url", INVALID_URLS)
 def test_indexar_recusa_o_que_nao_e_um_endereco_web(fake, url):
     response = client.post("/index-url", data={"url": url})
     assert response.status_code == 400
@@ -338,3 +349,22 @@ def test_ligacao_a_gateway_fechada_quando_o_servidor_termina():
         assert spy.closed
     finally:
         app.state.gateway = original
+
+
+
+@pytest.mark.parametrize("url, sent", [
+    ("https://www.uc.pt", "https://www.uc.pt"),
+    ("http://127.0.0.1:8000/x?a=1&b=2", "http://127.0.0.1:8000/x?a=1&b=2"),
+    # Esquema em maiúsculas: aceite, e enviado em minúsculas (a Queue só aceita assim)
+    ("HTTP://www.uc.pt/", "http://www.uc.pt/"),
+])
+def test_indexar_aceita_enderecos_web(fake, url, sent):
+    assert client.post("/index-url", data={"url": url}).status_code == 200
+    assert fake.requests[0].url == sent
+
+
+@pytest.mark.parametrize("url", [u for u in INVALID_URLS if u.strip()])
+def test_backlinks_recusa_o_que_nao_e_um_endereco_web_com_urlparse(fake, url):
+    response = client.get("/backlinks", params={"url": url})
+    assert response.status_code == 400
+    assert fake.calls == 0
