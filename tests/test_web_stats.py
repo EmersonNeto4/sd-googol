@@ -18,6 +18,7 @@ import googol_pb2_grpc
 from test_web_models import down_address
 from web.main import app
 from web.models import Gateway, stats_to_dict
+from web import stats as stats_module
 from web.stats import UNAVAILABLE, StatsHub
 
 RETRY_WAIT = 0.1  # curto, para os testes de voltar a ligar não demorarem
@@ -363,3 +364,31 @@ def test_browser_que_nao_le_e_desligado():
 
     run_with_hub(gateway, scenario, send_timeout=0.2)
     assert [data["top"][0]["query"] for _, data in ok.received] == ["d1"]
+
+
+def test_erro_inesperado_nao_mata_a_thread(gateway, hub_for, monkeypatch, capsys):
+    # Um erro que não é do gRPC (ex.: no stats_to_dict) não pode deixar o painel congelado
+    servicer, _, port = gateway
+    calls = []
+    real = stats_module.stats_to_dict
+
+    def broken_once(stats):
+        calls.append(stats)
+        if len(calls) == 1:
+            raise ValueError("erro inesperado simulado")
+        return real(stats)
+
+    monkeypatch.setattr(stats_module, "stats_to_dict", broken_once)
+    hub = hub_for(f"127.0.0.1:{port}")
+    servicer.messages.put(make_stats("antes"))
+    # Avisa os browsers e escreve o erro no log...
+    assert wait_until(lambda: hub.latest == UNAVAILABLE)
+    log = capsys.readouterr()
+    assert "erro inesperado" in log.out
+    # O traceback vai para o stderr (traceback.print_exc)
+    assert "ValueError: erro inesperado simulado" in log.err
+    # ...volta a subscrever, e o stream antigo foi cancelado (a Gateway não fica com um preso)
+    assert wait_until(lambda: servicer.subscriptions == 2)
+    assert wait_until(lambda: servicer.active == 1)
+    servicer.messages.put(make_stats("depois"))
+    assert wait_until(lambda: hub.latest != UNAVAILABLE and hub.latest["top"][0]["query"] == "depois")

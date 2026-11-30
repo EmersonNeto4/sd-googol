@@ -35,6 +35,7 @@ browser pela ordem errada, e o painel ficava com o valor antigo.
 """
 import asyncio
 import threading
+import traceback
 
 import grpc
 
@@ -115,6 +116,10 @@ class StatsHub:
         nunca pede as estatísticas (não há refresh). Se a ligação cair (a
         Gateway reiniciou ou está em baixo), avisa os browsers e volta a
         subscrever de ``retry_wait`` em ``retry_wait`` segundos.
+
+        Qualquer outro erro (ex.: no ``stats_to_dict``) tem o mesmo tratamento,
+        com o traceback no log: sem isto, a thread morria sem aviso e o painel
+        ficava congelado com a última mensagem.
         """
         while not self.stopping.is_set():
             try:
@@ -127,6 +132,15 @@ class StatsHub:
                     return
                 if self.latest != UNAVAILABLE:
                     print(f"Estatísticas: ligação à Gateway perdida ({e.code().name}): a voltar a ligar")
+                self.publish(UNAVAILABLE)
+            except Exception:
+                if self.stopping.is_set():
+                    return
+                print("Estatísticas: erro inesperado, a voltar a subscrever")
+                traceback.print_exc()
+                # O erro pode ter sido a meio do stream: cancelá-lo, senão a Gateway
+                # ficava com uma thread presa a esse stream por cada erro
+                self.stream.cancel()
                 self.publish(UNAVAILABLE)
             # Espera antes de voltar a subscrever; o wait acorda logo se o stop() for chamado
             self.stopping.wait(self.retry_wait)
