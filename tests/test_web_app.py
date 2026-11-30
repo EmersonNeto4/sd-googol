@@ -32,8 +32,22 @@ def test_css_servido_como_ficheiro_estatico():
     assert "text/css" in response.headers["content-type"]
 
 
-def test_uma_ligacao_a_gateway_para_toda_a_aplicacao():
-    assert isinstance(app.state.gateway, Gateway)
+def test_uma_ligacao_a_gateway_para_toda_a_aplicacao(monkeypatch):
+    # Os pedidos usam sempre o mesmo model (o mesmo canal gRPC) e nunca criam outro
+    created = []
+    original_init = Gateway.__init__
+
+    def counting_init(self, *args, **kwargs):
+        created.append(self)
+        original_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(Gateway, "__init__", counting_init)
+    model = app.state.gateway
+    for _ in range(3):
+        client.get("/")
+    assert isinstance(model, Gateway)
+    assert app.state.gateway is model
+    assert created == []
 
 
 def test_pagina_que_nao_existe_da_404():
