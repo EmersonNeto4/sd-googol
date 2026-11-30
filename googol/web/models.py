@@ -21,6 +21,32 @@ import googol_pb2_grpc
 RESULTS_PER_PAGE = 10
 
 
+# As únicas mensagens que a própria Gateway escreve quando recusa um pedido
+# (context.abort no gateway.py). São nossas, em português e sem endereços, por
+# isso podem ser mostradas no browser. Um teste confirma que o gateway.py
+# continua a usar exatamente estas frases.
+GATEWAY_MESSAGES = {"Nenhum barrel disponível", "A fila de URLs não está disponível"}
+
+
+def reason_for_user(error):
+    """O motivo de uma falha da Gateway, numa frase que se pode mostrar no browser.
+
+    Lista branca: só as mensagens da própria Gateway (``GATEWAY_MESSAGES``)
+    passam tal como vêm. Tudo o resto vem da biblioteca gRPC, em inglês e
+    muitas vezes com o IP e a porta da Gateway (ex.: "failed to connect to all
+    addresses; ... ipv4:IP:porta: Connection refused", "DNS resolution
+    failed for host:porta"), e o texto pode mudar entre versões do ``grpcio``:
+    passa a uma frase genérica. O texto técnico fica no log do servidor Web.
+
+    :param error: o ``grpc.RpcError`` apanhado.
+    """
+    if error.code() == grpc.StatusCode.DEADLINE_EXCEEDED:
+        return "a Gateway não respondeu a tempo"
+    if error.details() in GATEWAY_MESSAGES:
+        return error.details()
+    return "não foi possível ligar à Gateway"
+
+
 class GatewayUnavailable(Exception):
     """A Gateway não respondeu em nenhuma das tentativas.
 
@@ -102,9 +128,10 @@ class Gateway:
             try:
                 return rpc(request, timeout=self.rpc_timeout)
             except grpc.RpcError as e:
-                # e.details() diz o motivo: a fila ou os barrels em baixo, ou a Gateway sem responder
-                reason = e.details() or e.code().name
-                print(f"Pedido à Gateway falhou ({reason}): tentativa {attempt} de {self.retries}")
+                # Na página, só uma frase segura (reason_for_user); no log, o texto técnico completo
+                reason = reason_for_user(e)
+                print(f"Pedido à Gateway falhou ({e.code().name}: {e.details()}): "
+                      f"tentativa {attempt} de {self.retries}")
                 if e.code() == grpc.StatusCode.DEADLINE_EXCEEDED:
                     # Já esperámos o timeout inteiro: desiste já (ver a docstring)
                     break
