@@ -4,6 +4,7 @@ A Gateway é falsa, mas servida por gRPC numa porta livre: o ``SubscribeStats``
 deixa o stream aberto e envia as mensagens que cada teste põe na fila
 ``messages``, tal como a Gateway verdadeira só envia quando algo muda.
 """
+import asyncio
 import queue
 import time
 from concurrent import futures
@@ -268,3 +269,97 @@ def test_gateway_reinicia_browser_recebe_aviso_uma_vez_e_depois_os_dados():
         app.state.stats = original
         model.close()
         server.stop(grace=None)
+
+
+# --- Ordem e browsers lentos -------------------------------------------------
+
+class FakeWebSocket:
+    """WebSocket falso: regista o que recebe e quando, e pode demorar a receber.
+
+    ``first_delay`` atrasa só a primeira mensagem (um browser que demora a
+    ler, ex.: um telemóvel em segundo plano); ``delay`` atrasa todas. O
+    ``__hash__`` fixa a ordem em que o conjunto ``clients`` os percorre, para
+    o teste não depender do acaso.
+    """
+
+    def __init__(self, order, first_delay=0.0, delay=0.0):
+        self.order = order
+        self.first_delay = first_delay
+        self.delay = delay
+        self.received = []     # (segundos desde o início, mensagem)
+        self.closed = False
+        self.start = time.time()
+
+    def __hash__(self):
+        return self.order
+
+    async def accept(self):
+        pass
+
+    async def send_json(self, data):
+        wait = self.delay + (self.first_delay if not self.received else 0)
+        await asyncio.sleep(wait)
+        self.received.append((time.time() - self.start, data))
+
+    async def close(self):
+        self.closed = True
+
+
+def run_with_hub(gateway_servicer, scenario, send_timeout=None):
+    """Corre ``scenario(hub)`` num ciclo de eventos, com um hub verdadeiro ligado à Gateway falsa."""
+    server, port = start_server(gateway_servicer)
+    model = Gateway(f"127.0.0.1:{port}", 1, 1, 0)
+    hub = StatsHub(model, RETRY_WAIT)
+    if send_timeout is not None:
+        hub.send_timeout = send_timeout
+
+    async def main():
+        hub.start(asyncio.get_running_loop())
+        try:
+            await scenario(hub)
+        finally:
+            await asyncio.to_thread(hub.stop)
+
+    try:
+        asyncio.run(main())
+    finally:
+        model.close()
+        server.stop(grace=None)
+
+
+def test_browser_lento_nao_atrasa_os_outros_nem_troca_a_ordem():
+    gateway = StatsGateway()
+    slow = FakeWebSocket(order=0, first_delay=0.5)      # percorrido primeiro
+    fast = [FakeWebSocket(order=i) for i in range(1, 6)]
+
+    async def scenario(hub):
+        for ws in [slow, *fast]:
+            await hub.connect(ws)
+        gateway.messages.put(make_stats("d1"))
+        gateway.messages.put(make_stats("d2"))
+        await asyncio.sleep(1.5)
+
+    run_with_hub(gateway, scenario)
+    for ws in fast:
+        queries = [data["top"][0]["query"] for _, data in ws.received]
+        # Pela ordem certa: o painel não pode ficar com o valor antigo
+        assert queries == ["d1", "d2"]
+        # O d1 chega logo, sem esperar pelo browser lento
+        assert ws.received[0][0] < 0.3
+
+
+def test_browser_que_nao_le_e_desligado():
+    gateway = StatsGateway()
+    stuck = FakeWebSocket(order=0, delay=5)              # nunca chega a ler a tempo
+    ok = FakeWebSocket(order=1)
+
+    async def scenario(hub):
+        await hub.connect(stuck)
+        await hub.connect(ok)
+        gateway.messages.put(make_stats("d1"))
+        await asyncio.sleep(0.6)
+        assert stuck not in hub.clients
+        assert stuck.closed
+
+    run_with_hub(gateway, scenario, send_timeout=0.2)
+    assert [data["top"][0]["query"] for _, data in ok.received] == ["d1"]

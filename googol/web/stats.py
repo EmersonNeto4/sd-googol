@@ -18,11 +18,20 @@ indisponíveis, e a thread volta a subscrever até a Gateway voltar.
 **Duas threads, dois mundos.** A thread do hub é uma thread normal, parada no
 ``for`` do stream gRPC. Os WebSockets vivem no ciclo de eventos (*event loop*)
 do uvicorn, onde tudo é ``async``: o ``send_json`` só pode correr dentro desse
-ciclo. Por isso, quando chega uma mensagem, a thread não envia nada: pede ao
-ciclo de eventos para correr o ``broadcast``, com
-``asyncio.run_coroutine_threadsafe``. O conjunto ``clients`` só é mexido
-dentro do ciclo de eventos (``connect``, ``disconnect``, ``broadcast``), que
-corre uma coisa de cada vez, por isso não precisa de lock.
+ciclo. Por isso, quando chega uma mensagem, a thread não envia nada: põe-na
+numa fila (``asyncio.Queue``) do ciclo de eventos, com
+``loop.call_soon_threadsafe``. O conjunto ``clients`` só é mexido dentro do
+ciclo de eventos (``connect``, ``disconnect``, ``send``), que corre uma coisa
+de cada vez, por isso não precisa de lock.
+
+**Uma só tarefa de envio.** Uma tarefa (``send_loop``) tira as mensagens da
+fila uma a uma, por ordem, e envia cada uma a todos os browsers ao mesmo
+tempo, com um limite de tempo por browser. Assim, nenhum browser recebe uma
+mensagem antiga depois de uma nova, e um browser que não lê (ex.: um
+telemóvel em segundo plano) não atrasa os outros: ao fim de ``SEND_TIMEOUT``
+segundos é desligado, e o JavaScript dele volta a ligar. Com uma tarefa por
+mensagem (a primeira versão), duas mensagens seguidas podiam chegar a um
+browser pela ordem errada, e o painel ficava com o valor antigo.
 """
 import asyncio
 import threading
@@ -33,6 +42,9 @@ from web.models import stats_to_dict
 
 # O que os browsers recebem enquanto não há ligação à Gateway
 UNAVAILABLE = {"error": "Estatísticas indisponíveis: a voltar a ligar à Gateway..."}
+
+# Segundos que um browser tem para receber uma mensagem; depois disso é desligado
+SEND_TIMEOUT = 2
 
 
 class StatsHub:
@@ -56,18 +68,26 @@ class StatsHub:
         # Os WebSockets dos browsers ligados, e o ciclo de eventos onde eles vivem
         self.clients = set()
         self.loop = None
+        # Mensagens por enviar, e a única tarefa que as envia (criadas no start)
+        self.queue = None
+        self.sender = None
+        self.send_timeout = SEND_TIMEOUT
 
     def start(self, loop):
-        """Arranca a thread que subscreve as estatísticas.
+        """Arranca a tarefa de envio e a thread que subscreve as estatísticas.
 
         A thread é ``daemon``: não impede o processo de terminar, mesmo que o
         ``stop`` não seja chamado (ex.: Ctrl+C a meio do arranque).
 
         :param loop: o ciclo de eventos do servidor Web, onde vivem os
-            WebSockets. O lifespan do ``main.py`` dá-o com
-            ``asyncio.get_running_loop()``.
+            WebSockets. O lifespan do ``main.py`` chama este método de dentro
+            dele e dá-o com ``asyncio.get_running_loop()``. Com ``None`` (nos
+            testes que só olham para o ``latest``), não há envio.
         """
         self.loop = loop
+        if loop is not None:
+            self.queue = asyncio.Queue()
+            self.sender = loop.create_task(self.send_loop())
         self.thread = threading.Thread(target=self.run, daemon=True)
         self.thread.start()
 
@@ -84,6 +104,9 @@ class StatsHub:
             self.stream.cancel()
         if self.thread is not None:
             self.thread.join(timeout=5)
+        if self.sender is not None:
+            # O stop pode ser chamado de outra thread: o cancelamento corre no ciclo de eventos
+            self.loop.call_soon_threadsafe(self.sender.cancel)
 
     def run(self):
         """Ciclo da thread: subscreve e recebe as mensagens até o servidor terminar.
@@ -121,37 +144,58 @@ class StatsHub:
             print("Estatísticas: ligação à Gateway reposta")
         self.latest = data
         if self.loop is not None:
-            # Daqui não se pode fazer await: o envio corre no ciclo de eventos do uvicorn
-            asyncio.run_coroutine_threadsafe(self.broadcast(data), self.loop)
+            # Daqui não se pode mexer na fila diretamente (é do ciclo de eventos):
+            # o put_nowait corre lá. None = para todos os browsers.
+            self.loop.call_soon_threadsafe(self.queue.put_nowait, (None, data))
 
     # ------------------------------------------------------------------
     # WebSockets: estes métodos correm no ciclo de eventos do uvicorn
     # ------------------------------------------------------------------
 
     async def connect(self, websocket):
-        """Aceita um browser e envia-lhe logo a última mensagem, se houver.
+        """Aceita um browser e manda-lhe a última mensagem, se houver.
 
         Sem isto, o painel ficava vazio até à próxima mudança, que pode
-        demorar (a Gateway só envia quando algo muda).
+        demorar (a Gateway só envia quando algo muda). As boas-vindas passam
+        pela mesma fila das outras mensagens: se entretanto chegar uma nova,
+        vai depois delas, e o browser nunca fica com o valor antigo.
         """
         await websocket.accept()
         self.clients.add(websocket)
         if self.latest is not None:
-            await websocket.send_json(self.latest)
+            self.queue.put_nowait(([websocket], self.latest))
 
     def disconnect(self, websocket):
         """Tira da lista um browser que fechou a página."""
         self.clients.discard(websocket)
 
-    async def broadcast(self, data):
-        """Envia uma mensagem a todos os browsers ligados (server push).
+    async def send_loop(self):
+        """A única tarefa de envio: tira as mensagens da fila, por ordem, e envia-as (server push).
 
-        Um browser que fechou sem avisar (ex.: perdeu a rede) faz o envio
-        falhar: sai da lista, e os outros recebem na mesma.
+        Cada mensagem vai a todos os destinatários ao mesmo tempo
+        (``asyncio.gather``), por isso um browser lento não atrasa os outros.
+        A mensagem seguinte só sai depois de esta chegar a todos (ou de um
+        browser lento ser desligado): é isto que garante a ordem.
         """
-        # Cópia: a lista pode mudar durante os await
-        for websocket in list(self.clients):
+        while True:
+            targets, data = await self.queue.get()
+            # None = todos; senão, só os destinatários que ainda estão ligados
+            clients = list(self.clients) if targets is None else [ws for ws in targets if ws in self.clients]
+            await asyncio.gather(*(self.send(websocket, data) for websocket in clients))
+
+    async def send(self, websocket, data):
+        """Envia uma mensagem a um browser, com ``send_timeout`` segundos de limite.
+
+        Se o browser não a receber a tempo (deixou de ler sem fechar a
+        ligação) ou se a ligação já tiver fechado, sai da lista e a ligação é
+        fechada: o JavaScript dele volta a ligar e recebe a última mensagem.
+        """
+        try:
+            await asyncio.wait_for(websocket.send_json(data), self.send_timeout)
+        except Exception:
+            # Inclui o TimeoutError do wait_for e os erros de uma ligação que já caiu
+            self.disconnect(websocket)
             try:
-                await websocket.send_json(data)
+                await asyncio.wait_for(websocket.close(), self.send_timeout)
             except Exception:
-                self.disconnect(websocket)
+                pass
