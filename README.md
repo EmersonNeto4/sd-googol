@@ -114,7 +114,7 @@ Por omissão, o servidor Web usa HTTP. Para usar HTTPS, gera-se um certificado a
    | `-subj "/CN=googol"` | O nome do certificado, sem as perguntas interativas do `openssl` |
    | `-addext "subjectAltName=..."` | Os nomes e IPs pelos quais o servidor é aberto. O browser compara-os com o endereço escrito; sem o IP da máquina, outra máquina ou um telemóvel não o aceitavam |
 
-2. No `googol.env` (ou em variáveis de ambiente com o mesmo nome):
+2. No `secrets.env` desta máquina (criado a partir do `secrets.env.example`; ou em variáveis de ambiente com o mesmo nome). Ficam aí, e não no `googol.env`, porque o certificado é de cada máquina e o `secrets.env` não vai para o Git. Os caminhos contam a partir de `googol/`:
 
    ```
    WEB_SSL_CERTFILE=config/certs/cert.pem

@@ -5,14 +5,35 @@ aplicação sem arrancar o uvicorn nem abrir uma porta. Não é preciso nenhum
 componente do Googol a correr: as páginas que falam com a Gateway usam a
 Gateway falsa do ``test_web_models.py``, servida por gRPC numa porta livre.
 """
+import os
 from pathlib import Path
 
 import pytest
+from dotenv import dotenv_values
 from fastapi.testclient import TestClient
 from starlette.middleware.sessions import SessionMiddleware
 
+import config
 from test_web_models import RETRIES, RETRY_WAIT, RPC_TIMEOUT, FakeGateway, start_server
-from web.main import app, ssl_options
+from web.main import GOOGOL_DIR, create_app, ssl_options
+
+
+def web_test_config(**extra):
+    """A configuração dos testes: não lê o ``googol.env`` nem o ``secrets.env`` de quem os corre.
+
+    Antes da ``create_app``, a app era criada no import do ``web.main`` com a
+    configuração da máquina: com os caminhos do HTTPS preenchidos, os testes
+    nem chegavam a correr. A Gateway aponta para uma porta onde nada escuta;
+    os testes que precisam dela trocam o model por um ligado à Gateway falsa.
+    """
+    cfg = {"GATEWAY_HOST": "127.0.0.1", "GATEWAY_PORT": "1", "WEB_PORT": "8000",
+           "WEB_RPC_TIMEOUT": "1", "WEB_RETRIES": "1", "WEB_RETRY_WAIT": "0.1",
+           "WEB_RECONNECT_BACKOFF": "1"}
+    cfg.update(extra)
+    return cfg
+
+
+app = create_app(web_test_config())
 from web.models import Gateway
 
 client = TestClient(app)
@@ -445,3 +466,38 @@ def test_backlinks_recusa_o_que_nao_e_um_endereco_web_com_urlparse(fake, url):
     response = client.get("/backlinks", params={"url": url})
     assert response.status_code == 400
     assert fake.calls == 0
+
+
+
+def test_criar_a_app_nao_le_a_configuracao_da_maquina(monkeypatch):
+    # Os testes não podem depender do googol.env nem do secrets.env de quem os corre
+    def no_config(*args, **kwargs):
+        raise AssertionError("a create_app não devia ler a configuração da máquina")
+
+    monkeypatch.setattr(config, "load_config", no_config)
+    assert create_app(web_test_config()) is not None
+
+
+def test_com_https_o_cookie_da_sessao_e_secure(tmp_path):
+    cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
+    cert.write_text("x")
+    key.write_text("x")
+    https_app = create_app(web_test_config(WEB_SSL_CERTFILE=str(cert), WEB_SSL_KEYFILE=str(key)))
+    session = next(m for m in https_app.user_middleware if m.cls is SessionMiddleware)
+    assert session.kwargs["https_only"] is True
+    assert https_app.state.ssl_options == {"ssl_certfile": str(cert), "ssl_keyfile": str(key)}
+
+
+def test_caminho_relativo_do_certificado_conta_a_partir_de_googol():
+    # O pytest corre a partir da raiz do projeto: "config/googol.env" só existe se o
+    # caminho contar a partir de googol/ (aqui usa-se um ficheiro que existe sempre)
+    options = ssl_options({"WEB_SSL_CERTFILE": "config/googol.env", "WEB_SSL_KEYFILE": "config/googol.env"})
+    assert options["ssl_certfile"] == os.path.join(GOOGOL_DIR, "config/googol.env")
+
+
+def test_https_no_secrets_env_e_nao_no_googol_env():
+    # O certificado é de cada máquina: as chaves ficam no secrets.env (fora do Git)
+    googol_env = dotenv_values(os.path.join(GOOGOL_DIR, "config", "googol.env"))
+    example = dotenv_values(os.path.join(GOOGOL_DIR, "config", "secrets.env.example"))
+    assert "WEB_SSL_CERTFILE" not in googol_env
+    assert "WEB_SSL_CERTFILE" in example
