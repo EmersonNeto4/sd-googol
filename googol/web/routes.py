@@ -8,7 +8,6 @@ numa pool de threads, por isso uma chamada gRPC que demore (ex.: a Gateway à
 espera de um barrel) não bloqueia os pedidos dos outros browsers.
 """
 import os
-import traceback
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Form, Request
@@ -188,10 +187,12 @@ def unexpected_error(request: Request, exc: Exception):
 
     Não devia acontecer: todas as falhas previstas (Gateway em baixo, URL
     inválido, ...) são tratadas nas rotas. Se acontecer, o utilizador vê uma
-    página do Googol em vez de um traceback, e o traceback fica no log do
-    servidor, para se poder corrigir o erro.
+    página do Googol em vez de um traceback.
+
+    O traceback fica no log do servidor, para se poder corrigir o erro, mas não
+    é escrito aqui: depois de enviar esta resposta, o Starlette volta a lançar a
+    exceção, e o uvicorn regista-a. Escrevê-la aqui também repetia o traceback.
     """
-    traceback.print_exception(exc)
     return templates.TemplateResponse(
         request, "error.html",
         {"status": 500, "message": "Ocorreu um erro inesperado no servidor Web. Tente outra vez."},
