@@ -207,7 +207,7 @@ O `main.py` junta as peças: lê a configuração, cria a ligação à Gateway, 
 
 **Configuração:** as chaves `WEB_*` no `googol.env` (porta, timeout, tentativas). O segredo das sessões (`WEB_SESSION_SECRET`) fica no `secrets.env`, fora do Git; sem ele, o servidor gera um aleatório ao arrancar.
 
-**Integração com o servidor gRPC da Meta 1:** o model repete cada pedido até `WEB_RETRIES` vezes, como o `call` do cliente de consola. Se todas as tentativas falharem, lança `GatewayUnavailable`, e a rota mostra uma página de erro em vez de um erro 500. [RASCUNHO] A página de erro chega na Fase 2.
+**Integração com o servidor gRPC da Meta 1:** o model repete cada pedido até `WEB_RETRIES` vezes, como o `call` do cliente de consola, exceto depois de um timeout: aí a Gateway está viva mas lenta, e repetir fazia o utilizador esperar 3 x 12 s + 2 x 1 s = 38 s em vez de 12 s. Se todas as tentativas falharem, lança `GatewayUnavailable`, e a rota mostra uma página de erro em vez de um erro 500. [RASCUNHO] A página de erro chega na Fase 2.
 
 ## 2. WebSockets
 

@@ -86,6 +86,13 @@ class Gateway:
         ``None`` lança ``GatewayUnavailable``: assim a rota sabe que falhou e
         escolhe a página de erro.
 
+        Depois de um timeout (``DEADLINE_EXCEEDED``) não repete: a Gateway está
+        viva mas não respondeu em ``rpc_timeout`` segundos, e cada tentativa a
+        mais fazia o utilizador esperar outra vez o timeout inteiro (com os
+        valores do ``googol.env``, 3 x 12 s + 2 x 1 s = 38 s em vez de 12 s).
+        Os outros erros falham logo (ex.: a Gateway desligada), e repetir ajuda
+        a aguentar um reinício rápido da Gateway.
+
         :param rpc: o método do stub, ex.: ``self.stub.Search``.
         :raises GatewayUnavailable: se todas as tentativas falharem.
         """
@@ -98,6 +105,9 @@ class Gateway:
                 # e.details() diz o motivo: a fila ou os barrels em baixo, ou a Gateway sem responder
                 reason = e.details() or e.code().name
                 print(f"Pedido à Gateway falhou ({reason}): tentativa {attempt} de {self.retries}")
+                if e.code() == grpc.StatusCode.DEADLINE_EXCEEDED:
+                    # Já esperámos o timeout inteiro: desiste já (ver a docstring)
+                    break
                 # Não vale a pena esperar depois da última tentativa
                 if attempt < self.retries:
                     time.sleep(self.retry_wait)

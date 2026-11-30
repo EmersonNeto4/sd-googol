@@ -4,6 +4,7 @@ A Gateway é falsa, mas servida por gRPC numa porta livre, para os pedidos
 passarem pelo mesmo caminho que em produção (stub, canal, timeout, erros).
 Pode falhar de propósito as primeiras ``fail_times`` chamadas, para testar o retry.
 """
+import time
 from concurrent import futures
 
 import grpc
@@ -44,15 +45,17 @@ class FakeGateway(googol_pb2_grpc.GatewayServicer):
     Gateway verdadeira quando não há barrels ou a fila está em baixo.
     """
 
-    def __init__(self, total=25, fail_times=0):
+    def __init__(self, total=25, fail_times=0, delay=0):
         self.total = total
         self.fail_times = fail_times
+        self.delay = delay  # segundos de espera antes de responder (Gateway lenta)
         self.calls = 0
         self.requests = []
 
     def _maybe_fail(self, context):
-        """Conta a chamada e falha enquanto ``fail_times`` > 0."""
+        """Conta a chamada, espera ``delay`` segundos e falha enquanto ``fail_times`` > 0."""
         self.calls += 1
+        time.sleep(self.delay)
         if self.fail_times > 0:
             self.fail_times -= 1
             context.abort(grpc.StatusCode.UNAVAILABLE, "Nenhum barrel disponível")
@@ -174,3 +177,20 @@ def test_sem_tentativas_nao_rebenta():
             model.index_url("https://www.uc.pt/")
     finally:
         model.close()
+
+
+def test_gateway_lenta_nao_repete_o_pedido(fake):
+    # Gateway viva mas lenta: cada tentativa esperava o timeout inteiro.
+    # Desiste à primeira, em vez de 3 x timeout + 2 x espera.
+    fake.delay = 0.5
+    server, address = start_server(fake)
+    model = Gateway(address, 0.1, RETRIES, 0.2)
+    try:
+        start = time.time()
+        with pytest.raises(GatewayUnavailable):
+            model.search("coimbra")
+        assert fake.calls == 1
+        assert time.time() - start < 0.4
+    finally:
+        model.close()
+        server.stop(grace=None)
