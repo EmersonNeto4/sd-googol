@@ -158,8 +158,10 @@ async def stats_websocket(websocket: WebSocket):
     FastAPI é assíncrona, e aqui nada bloqueia (o gRPC está na thread do hub).
     """
     hub = websocket.app.state.stats
-    await hub.connect(websocket)
     try:
+        # Dentro do try: se a ligação cair a meio do connect (ex.: o browser
+        # fechou logo), o finally tira o browser da lista na mesma
+        await hub.connect(websocket)
         while True:
             await websocket.receive_text()
     except WebSocketDisconnect:

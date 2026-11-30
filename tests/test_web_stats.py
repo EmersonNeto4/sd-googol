@@ -6,11 +6,13 @@ deixa o stream aberto e envia as mensagens que cada teste põe na fila
 """
 import asyncio
 import queue
+import threading
 import time
 from concurrent import futures
 
 import grpc
 import pytest
+from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 
 import googol_pb2
@@ -392,3 +394,48 @@ def test_erro_inesperado_nao_mata_a_thread(gateway, hub_for, monkeypatch, capsys
     assert wait_until(lambda: servicer.active == 1)
     servicer.messages.put(make_stats("depois"))
     assert wait_until(lambda: hub.latest != UNAVAILABLE and hub.latest["top"][0]["query"] == "depois")
+
+
+def test_browser_sai_da_lista_mesmo_se_o_connect_falhar(browser):
+    # Se a ligação cai a meio do connect (ex.: o browser fechou logo), o browser
+    # não pode ficar para sempre na lista
+    client, gateway, hub = browser
+    real_connect = hub.connect
+
+    async def failing_connect(websocket):
+        await real_connect(websocket)
+        raise WebSocketDisconnect()
+
+    hub.connect = failing_connect
+    with client.websocket_connect("/ws/stats"):
+        pass
+    assert wait_until(lambda: len(hub.clients) == 0)
+
+
+def test_stop_durante_a_subscricao_nao_deixa_o_stream_aberto(gateway):
+    # O stop() chega enquanto a thread está a abrir um stream novo: esse stream
+    # tem de ser fechado, e a thread tem de terminar
+    servicer, _, port = gateway
+    model = Gateway(f"127.0.0.1:{port}", 1, 1, 0)
+    entered, proceed = threading.Event(), threading.Event()
+    real_subscribe = model.subscribe_stats
+
+    def slow_subscribe():
+        entered.set()
+        proceed.wait(2)
+        return real_subscribe()
+
+    model.subscribe_stats = slow_subscribe
+    hub = StatsHub(model, RETRY_WAIT)
+    hub.start(None)
+    try:
+        assert entered.wait(2)
+        stopper = threading.Thread(target=hub.stop)
+        stopper.start()
+        time.sleep(0.1)       # o stop() já marcou o stopping e cancelou o stream que havia (nenhum)
+        proceed.set()         # só agora o stream novo é aberto
+        stopper.join(7)
+        assert not hub.thread.is_alive()
+        assert wait_until(lambda: servicer.active == 0)
+    finally:
+        model.close()

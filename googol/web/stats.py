@@ -124,6 +124,11 @@ class StatsHub:
         while not self.stopping.is_set():
             try:
                 self.stream = self.gateway.subscribe_stats()
+                if self.stopping.is_set():
+                    # O stop() chegou enquanto o stream era aberto: já não o
+                    # cancelou (ainda não estava em self.stream), por isso fecha-se aqui
+                    self.stream.cancel()
+                    return
                 for stats in self.stream:
                     self.publish(stats_to_dict(stats))
             except grpc.RpcError as e:
