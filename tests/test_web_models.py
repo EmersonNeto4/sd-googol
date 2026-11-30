@@ -4,6 +4,7 @@ A Gateway é falsa, mas servida por gRPC numa porta livre, para os pedidos
 passarem pelo mesmo caminho que em produção (stub, canal, timeout, erros).
 Pode falhar de propósito as primeiras ``fail_times`` chamadas, para testar o retry.
 """
+import os
 import time
 from concurrent import futures
 
@@ -13,7 +14,7 @@ from google.protobuf import empty_pb2
 
 import googol_pb2
 import googol_pb2_grpc
-from web.models import Gateway, GatewayUnavailable
+from web.models import GATEWAY_MESSAGES, Gateway, GatewayUnavailable
 
 RPC_TIMEOUT = 1
 RETRIES = 3
@@ -50,6 +51,7 @@ class FakeGateway(googol_pb2_grpc.GatewayServicer):
         self.fail_times = fail_times
         self.delay = delay  # segundos de espera antes de responder (Gateway lenta)
         self.backlinks = ["https://b.pt/", "https://c.pt/"]  # resposta do GetBacklinks
+        self.fail_message = "Nenhum barrel disponível"  # o motivo das falhas
         self.calls = 0
         self.requests = []
 
@@ -59,7 +61,7 @@ class FakeGateway(googol_pb2_grpc.GatewayServicer):
         time.sleep(self.delay)
         if self.fail_times > 0:
             self.fail_times -= 1
-            context.abort(grpc.StatusCode.UNAVAILABLE, "Nenhum barrel disponível")
+            context.abort(grpc.StatusCode.UNAVAILABLE, self.fail_message)
 
     def IndexUrl(self, request, context):
         """Regista o URL pedido."""
@@ -164,9 +166,10 @@ def test_gateway_em_baixo_da_erro_tratado():
     try:
         with pytest.raises(GatewayUnavailable) as error:
             model.search("coimbra")
-        # Frase simples para o utilizador, sem o texto técnico do gRPC nem endereços internos
+        # Frase simples para o utilizador, sem o texto técnico do gRPC nem o endereço da Gateway
         assert "não foi possível ligar à Gateway" in str(error.value)
         assert "127.0.0.1" not in str(error.value)
+        assert "failed to connect" not in str(error.value)
         with pytest.raises(GatewayUnavailable):
             model.backlinks("https://a.pt/")
     finally:
@@ -183,15 +186,39 @@ def test_sem_tentativas_nao_rebenta():
         model.close()
 
 
-def test_gateway_lenta_da_mensagem_de_tempo_esgotado(fake):
+def test_gateway_lenta_nao_repete_o_pedido(fake):
+    # Gateway viva mas lenta: cada tentativa esperava o timeout inteiro.
+    # Desiste à primeira, em vez de 3 x timeout + 2 x espera.
     fake.delay = 0.5
     server, address = start_server(fake)
-    # Timeout de 0,1 s e uma só tentativa: a Gateway falsa demora 0,5 s
-    model = Gateway(address, 0.1, 1, RETRY_WAIT)
+    model = Gateway(address, 0.1, RETRIES, 0.2)
     try:
+        start = time.time()
         with pytest.raises(GatewayUnavailable) as error:
             model.search("coimbra")
+        assert fake.calls == 1
+        assert time.time() - start < 0.4
         assert "a Gateway não respondeu a tempo" in str(error.value)
     finally:
         model.close()
         server.stop(grace=None)
+
+
+def test_mensagem_da_gateway_fora_da_lista_nao_chega_ao_utilizador(gateway, fake):
+    # Qualquer texto que não seja uma das mensagens da Gateway pode trazer detalhes
+    # internos: passa à frase genérica
+    fake.fail_times = RETRIES
+    fake.fail_message = "keepalive watchdog timeout ipv4:10.0.0.1:50051"
+    with pytest.raises(GatewayUnavailable) as error:
+        gateway.search("coimbra")
+    assert "não foi possível ligar à Gateway" in str(error.value)
+    assert "10.0.0.1" not in str(error.value)
+
+
+@pytest.mark.parametrize("message", sorted(GATEWAY_MESSAGES))
+def test_lista_branca_igual_as_mensagens_do_gateway_py(message):
+    # Se alguém mudar o texto no gateway.py sem mudar a lista, a mensagem útil
+    # passava a genérica sem ninguém dar por isso
+    path = os.path.join(os.path.dirname(__file__), "..", "googol", "gateway.py")
+    with open(path, encoding="utf-8") as f:
+        assert f'"{message}")' in f.read()

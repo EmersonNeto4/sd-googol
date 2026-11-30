@@ -52,8 +52,22 @@ def test_css_servido_como_ficheiro_estatico():
     assert "text/css" in response.headers["content-type"]
 
 
-def test_uma_ligacao_a_gateway_para_toda_a_aplicacao():
-    assert isinstance(app.state.gateway, Gateway)
+def test_uma_ligacao_a_gateway_para_toda_a_aplicacao(monkeypatch):
+    # Os pedidos usam sempre o mesmo model (o mesmo canal gRPC) e nunca criam outro
+    created = []
+    original_init = Gateway.__init__
+
+    def counting_init(self, *args, **kwargs):
+        created.append(self)
+        original_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(Gateway, "__init__", counting_init)
+    model = app.state.gateway
+    for _ in range(3):
+        client.get("/")
+    assert isinstance(model, Gateway)
+    assert app.state.gateway is model
+    assert created == []
 
 
 def test_pagina_que_nao_existe_da_404():
@@ -84,7 +98,18 @@ def test_indexar_tira_os_espacos_a_volta(fake):
     assert fake.requests[0].url == "https://www.uc.pt/"
 
 
-@pytest.mark.parametrize("url", ["www.uc.pt", "ftp://a.pt/", "", "   "])
+INVALID_URLS = [
+    "www.uc.pt", "ftp://a.pt/", "", "   ",
+    "http://",                   # sem máquina
+    "http:///caminho",           # sem máquina
+    "https://:80/",              # só a porta, sem máquina
+    "http://exa mple.com/",      # espaço no meio
+    "http://[::1",               # IPv6 sem o ], o urlparse lança ValueError
+    "javascript:alert(1)",
+]
+
+
+@pytest.mark.parametrize("url", INVALID_URLS)
 def test_indexar_recusa_o_que_nao_e_um_endereco_web(fake, url):
     response = client.post("/index-url", data={"url": url})
     assert response.status_code == 400
@@ -311,8 +336,7 @@ def test_pagina_inicial_tem_o_painel_das_estatisticas():
     for element_id in ("stats-status", "stats-top", "stats-barrels"):
         assert f'id="{element_id}"' in page
     assert "Tempo médio (décimas de segundo)" in page
-    # O url_for gera o endereço completo (http://<servidor>/static/stats.js)
-    assert '/static/stats.js"></script>' in page
+    assert '<script src="/static/stats.js"></script>' in page
 
 
 def test_stats_js_servido_e_sem_polling():
@@ -331,3 +355,44 @@ def test_stats_js_servido_e_sem_polling():
 
 def test_so_a_pagina_inicial_abre_o_websocket():
     assert "stats.js" not in client.get("/nao-existe").text
+
+
+class ClosingGateway:
+    """Model falso que só regista se a ligação foi fechada."""
+
+    def __init__(self):
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
+def test_ligacao_a_gateway_fechada_quando_o_servidor_termina():
+    # O "with" corre o lifespan: o arranque e, à saída, o fim do servidor
+    original = app.state.gateway
+    app.state.gateway = spy = ClosingGateway()
+    try:
+        with TestClient(app):
+            assert not spy.closed
+        assert spy.closed
+    finally:
+        app.state.gateway = original
+
+
+
+@pytest.mark.parametrize("url, sent", [
+    ("https://www.uc.pt", "https://www.uc.pt"),
+    ("http://127.0.0.1:8000/x?a=1&b=2", "http://127.0.0.1:8000/x?a=1&b=2"),
+    # Esquema em maiúsculas: aceite, e enviado em minúsculas (a Queue só aceita assim)
+    ("HTTP://www.uc.pt/", "http://www.uc.pt/"),
+])
+def test_indexar_aceita_enderecos_web(fake, url, sent):
+    assert client.post("/index-url", data={"url": url}).status_code == 200
+    assert fake.requests[0].url == sent
+
+
+@pytest.mark.parametrize("url", [u for u in INVALID_URLS if u.strip()])
+def test_backlinks_recusa_o_que_nao_e_um_endereco_web_com_urlparse(fake, url):
+    response = client.get("/backlinks", params={"url": url})
+    assert response.status_code == 400
+    assert fake.calls == 0

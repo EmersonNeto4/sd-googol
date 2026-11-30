@@ -57,19 +57,20 @@ if session_secret is None:
     print("Aviso: sem WEB_SESSION_SECRET no secrets.env, as sessões perdem-se ao reiniciar")
     session_secret = secrets.token_urlsafe(32)
 
-
 @asynccontextmanager
 async def lifespan(app):
     """Corre quando o servidor Web arranca (antes do ``yield``) e quando termina (depois).
 
     Arranca a thread que subscreve as estatísticas da Gateway e, no fim,
-    cancela a subscrição, para a Gateway libertar a thread desse stream.
+    cancela a subscrição, para a Gateway libertar a thread desse stream, e
+    fecha a ligação à Gateway (por esta ordem: a thread usa a ligação).
     O lifespan corre dentro do ciclo de eventos do uvicorn: é daqui que o hub
     fica a saber em que ciclo de eventos vivem os WebSockets.
     """
     app.state.stats.start(asyncio.get_running_loop())
     yield
     app.state.stats.stop()
+    app.state.gateway.close()
 
 
 app = FastAPI(title="Googol", lifespan=lifespan)
