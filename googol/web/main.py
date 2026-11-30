@@ -22,6 +22,7 @@ como nos outros componentes.
 import os
 import secrets
 import sys
+from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI
@@ -52,7 +53,17 @@ if session_secret is None:
     print("Aviso: sem WEB_SESSION_SECRET no secrets.env, as sessões perdem-se ao reiniciar")
     session_secret = secrets.token_urlsafe(32)
 
-app = FastAPI(title="Googol")
+@asynccontextmanager
+async def lifespan(app):
+    """Corre quando o servidor Web arranca (antes do ``yield``) e quando termina (depois).
+
+    No fim, fecha a ligação à Gateway.
+    """
+    yield
+    app.state.gateway.close()
+
+
+app = FastAPI(title="Googol", lifespan=lifespan)
 
 # Sessão por browser (ficha 4): guarda, por exemplo, o state e o token do OAuth do GitHub
 app.add_middleware(SessionMiddleware, secret_key=session_secret)

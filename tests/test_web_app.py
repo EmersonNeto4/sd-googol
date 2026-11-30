@@ -38,3 +38,25 @@ def test_uma_ligacao_a_gateway_para_toda_a_aplicacao():
 
 def test_pagina_que_nao_existe_da_404():
     assert client.get("/nao-existe").status_code == 404
+
+
+class ClosingGateway:
+    """Model falso que só regista se a ligação foi fechada."""
+
+    def __init__(self):
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
+def test_ligacao_a_gateway_fechada_quando_o_servidor_termina():
+    # O "with" corre o lifespan: o arranque e, à saída, o fim do servidor
+    original = app.state.gateway
+    app.state.gateway = spy = ClosingGateway()
+    try:
+        with TestClient(app):
+            assert not spy.closed
+        assert spy.closed
+    finally:
+        app.state.gateway = original

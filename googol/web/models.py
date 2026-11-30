@@ -177,5 +177,5 @@ class Gateway:
         return list(response.urls)
 
     def close(self):
-        """Fecha a ligação à Gateway (quando o servidor Web termina)."""
+        """Fecha a ligação à Gateway. Chamado no lifespan do ``main.py``, quando o servidor Web termina."""
         self.channel.close()
