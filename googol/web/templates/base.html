@@ -12,7 +12,8 @@
     <!-- Sem esta linha, o telemóvel mostra a página como num ecrã de computador, em miniatura -->
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{% block title %}Googol{% endblock %}</title>
-    <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}">
+    {# Caminhos escritos à mão, como nos templates da ficha 4 (o url_for dava o endereço completo, com o host) #}
+    <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
     <header>

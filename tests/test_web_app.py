@@ -52,8 +52,22 @@ def test_css_servido_como_ficheiro_estatico():
     assert "text/css" in response.headers["content-type"]
 
 
-def test_uma_ligacao_a_gateway_para_toda_a_aplicacao():
-    assert isinstance(app.state.gateway, Gateway)
+def test_uma_ligacao_a_gateway_para_toda_a_aplicacao(monkeypatch):
+    # Os pedidos usam sempre o mesmo model (o mesmo canal gRPC) e nunca criam outro
+    created = []
+    original_init = Gateway.__init__
+
+    def counting_init(self, *args, **kwargs):
+        created.append(self)
+        original_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(Gateway, "__init__", counting_init)
+    model = app.state.gateway
+    for _ in range(3):
+        client.get("/")
+    assert isinstance(model, Gateway)
+    assert app.state.gateway is model
+    assert created == []
 
 
 def test_pagina_que_nao_existe_da_404():
@@ -302,3 +316,25 @@ def test_erro_inesperado_da_pagina_500_sem_traceback():
     # O utilizador não vê o traceback nem a mensagem interna
     assert "Traceback" not in response.text
     assert "erro de programação simulado" not in response.text
+
+
+class ClosingGateway:
+    """Model falso que só regista se a ligação foi fechada."""
+
+    def __init__(self):
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
+def test_ligacao_a_gateway_fechada_quando_o_servidor_termina():
+    # O "with" corre o lifespan: o arranque e, à saída, o fim do servidor
+    original = app.state.gateway
+    app.state.gateway = spy = ClosingGateway()
+    try:
+        with TestClient(app):
+            assert not spy.closed
+        assert spy.closed
+    finally:
+        app.state.gateway = original

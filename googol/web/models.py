@@ -21,6 +21,32 @@ import googol_pb2_grpc
 RESULTS_PER_PAGE = 10
 
 
+# As únicas mensagens que a própria Gateway escreve quando recusa um pedido
+# (context.abort no gateway.py). São nossas, em português e sem endereços, por
+# isso podem ser mostradas no browser. Um teste confirma que o gateway.py
+# continua a usar exatamente estas frases.
+GATEWAY_MESSAGES = {"Nenhum barrel disponível", "A fila de URLs não está disponível"}
+
+
+def reason_for_user(error):
+    """O motivo de uma falha da Gateway, numa frase que se pode mostrar no browser.
+
+    Lista branca: só as mensagens da própria Gateway (``GATEWAY_MESSAGES``)
+    passam tal como vêm. Tudo o resto vem da biblioteca gRPC, em inglês e
+    muitas vezes com o IP e a porta da Gateway (ex.: "failed to connect to all
+    addresses; ... ipv4:IP:porta: Connection refused", "DNS resolution
+    failed for host:porta"), e o texto pode mudar entre versões do ``grpcio``:
+    passa a uma frase genérica. O texto técnico fica no log do servidor Web.
+
+    :param error: o ``grpc.RpcError`` apanhado.
+    """
+    if error.code() == grpc.StatusCode.DEADLINE_EXCEEDED:
+        return "a Gateway não respondeu a tempo"
+    if error.details() in GATEWAY_MESSAGES:
+        return error.details()
+    return "não foi possível ligar à Gateway"
+
+
 class GatewayUnavailable(Exception):
     """A Gateway não respondeu em nenhuma das tentativas.
 
@@ -51,31 +77,6 @@ class SearchPage:
     def has_next(self):
         """Há uma página depois desta."""
         return self.page + 1 < self.pages
-
-
-def reason_for_user(error):
-    """O motivo de uma falha da Gateway, numa frase que se pode mostrar no browser.
-
-    Há dois tipos de falha:
-
-    - a própria Gateway recusou o pedido (``context.abort`` na ``gateway.py``),
-      com uma mensagem nossa, em português, ex.: "Nenhum barrel disponível":
-      essa mensagem é útil e é mostrada tal como vem;
-    - a biblioteca gRPC não conseguiu falar com a Gateway: a mensagem é técnica
-      e em inglês, com endereços internos ("failed to connect to all
-      addresses; ... ipv4:127.0.0.1:50051 ..."). Essa é trocada por uma frase
-      simples; o texto técnico fica no log do servidor Web.
-
-    :param error: o ``grpc.RpcError`` apanhado.
-    """
-    details = error.details() or ""
-    if error.code() == grpc.StatusCode.DEADLINE_EXCEEDED:
-        return "a Gateway não respondeu a tempo"
-    # Gateway desligada, ou que morreu a meio do pedido (a ligação TCP caiu)
-    if error.code() == grpc.StatusCode.UNAVAILABLE and (
-            "failed to connect" in details.lower() or "socket closed" in details.lower()):
-        return "não foi possível ligar à Gateway"
-    return details or error.code().name
 
 
 class Gateway:
@@ -111,6 +112,13 @@ class Gateway:
         ``None`` lança ``GatewayUnavailable``: assim a rota sabe que falhou e
         escolhe a página de erro.
 
+        Depois de um timeout (``DEADLINE_EXCEEDED``) não repete: a Gateway está
+        viva mas não respondeu em ``rpc_timeout`` segundos, e cada tentativa a
+        mais fazia o utilizador esperar outra vez o timeout inteiro (com os
+        valores do ``googol.env``, 3 x 12 s + 2 x 1 s = 38 s em vez de 12 s).
+        Os outros erros falham logo (ex.: a Gateway desligada), e repetir ajuda
+        a aguentar um reinício rápido da Gateway.
+
         :param rpc: o método do stub, ex.: ``self.stub.Search``.
         :raises GatewayUnavailable: se todas as tentativas falharem.
         """
@@ -120,10 +128,13 @@ class Gateway:
             try:
                 return rpc(request, timeout=self.rpc_timeout)
             except grpc.RpcError as e:
-                # No log fica o texto técnico completo; na página, a frase simples
+                # Na página, só uma frase segura (reason_for_user); no log, o texto técnico completo
                 reason = reason_for_user(e)
                 print(f"Pedido à Gateway falhou ({e.code().name}: {e.details()}): "
                       f"tentativa {attempt} de {self.retries}")
+                if e.code() == grpc.StatusCode.DEADLINE_EXCEEDED:
+                    # Já esperámos o timeout inteiro: desiste já (ver a docstring)
+                    break
                 # Não vale a pena esperar depois da última tentativa
                 if attempt < self.retries:
                     time.sleep(self.retry_wait)
@@ -166,5 +177,5 @@ class Gateway:
         return list(response.urls)
 
     def close(self):
-        """Fecha a ligação à Gateway (quando o servidor Web termina)."""
+        """Fecha a ligação à Gateway. Chamado no lifespan do ``main.py``, quando o servidor Web termina."""
         self.channel.close()
