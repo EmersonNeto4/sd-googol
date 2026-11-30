@@ -46,6 +46,7 @@ try:
     RPC_TIMEOUT = float(config.get(cfg, "WEB_RPC_TIMEOUT"))
     RETRIES = int(config.get(cfg, "WEB_RETRIES"))
     RETRY_WAIT = float(config.get(cfg, "WEB_RETRY_WAIT"))
+    RECONNECT_BACKOFF = float(config.get(cfg, "WEB_RECONNECT_BACKOFF"))
 except ValueError as e:
     sys.exit(f"Erro: valor inválido na configuração do servidor Web: {e}")
 
@@ -81,7 +82,8 @@ app = FastAPI(title="Googol", lifespan=lifespan)
 app.add_middleware(SessionMiddleware, secret_key=session_secret)
 
 # Âmbito de aplicação (ficha 4): uma só ligação à Gateway, partilhada por todos os pedidos
-app.state.gateway = Gateway(config.address(cfg, "gateway"), RPC_TIMEOUT, RETRIES, RETRY_WAIT)
+app.state.gateway = Gateway(config.address(cfg, "gateway"), RPC_TIMEOUT, RETRIES, RETRY_WAIT,
+                            RECONNECT_BACKOFF)
 
 # Uma só subscrição das estatísticas para todos os browsers (ver web/stats.py).
 # Volta a subscrever de WEB_RETRY_WAIT em WEB_RETRY_WAIT segundos se a Gateway cair.
