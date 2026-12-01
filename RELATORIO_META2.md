@@ -25,6 +25,35 @@ NOTAS PARA NÓS (comentários HTML: não aparecem no documento final; apagar ant
 <!-- ~380 palavras (Gonçalo). MVC (models, views, controllers), processos, threads e sockets,
      organização do código, integração do FastAPI com o servidor gRPC da Meta 1, HTTPS. -->
 
+O servidor Web é mais um cliente da Gateway, ao lado do cliente de consola: usa os mesmos métodos gRPC (`IndexUrl`, `Search`, `GetBacklinks`, `SubscribeStats`) e nunca fala com os barrels nem com a Queue. Por isso, a Web e a consola veem a mesma informação (Figura 1).
+
+```mermaid
+flowchart LR
+    B["Browser"] -->|"HTTP(S): páginas<br/>WebSocket: estatísticas"| W["Servidor Web<br/>(FastAPI)"]
+    C["Cliente de consola"] -->|gRPC| G["Gateway"]
+    W -->|gRPC| G
+    W -->|REST| E["GitHub e API de IA"]
+    G --> M["Barrels, Queue, Downloaders<br/>(Meta 1)"]
+```
+
+*Figura 1: O servidor Web na arquitetura do Googol.*
+
+**MVC** (pasta `googol/web/`):
+
+| Parte | Ficheiros | Papel |
+|---|---|---|
+| Model | `models.py` | Classe `Gateway`, o único sítio que usa o gRPC; dados das páginas (`SearchPage`, `stats_to_dict`) |
+| Views | `templates/` | HTML em Jinja2, separado do Python; `base.html` é o esqueleto comum |
+| Controllers | `routes.py` | Rotas: recebem o pedido, chamam o model e escolhem a view |
+
+O `main.py` cria a aplicação (`create_app`) a partir da configuração. As páginas são montadas no servidor, com os parâmetros no URL: indexar (`POST /index-url`), pesquisar 10 de cada vez (`/search?q=...&page=N`), ver as ligações de cada resultado (`/backlinks?url=...`), e páginas de erro próprias (404, 405, 422, 500).
+
+**Processos, threads e sockets:** o servidor é um processo uvicorn que escuta em `0.0.0.0:WEB_PORT`. As rotas são funções normais (`def`): o FastAPI corre cada pedido numa thread de uma pool, por isso uma chamada gRPC demorada não bloqueia os outros browsers. Há uma só ligação gRPC à Gateway (um canal HTTP/2), partilhada por todos os pedidos (`app.state`), e uma thread que mantém a subscrição das estatísticas (secção 2).
+
+**Integração com o gRPC:** o model repete cada pedido falhado até `WEB_RETRIES` vezes, exceto depois de um timeout, em que a Gateway está viva mas lenta. Se todas as tentativas falharem, a rota mostra o erro na própria página (503), e nunca um traceback. Só aparecem ao utilizador as mensagens da própria Gateway ("Nenhum barrel disponível"); as do gRPC, com endereços internos, ficam no log. O canal volta a ligar no máximo 5 s depois de a Gateway regressar de uma falha longa. Os URLs recebidos são validados (`http`/`https` com máquina) e o HTML é escapado.
+
+**Configuração e HTTPS:** as chaves `WEB_*` ficam no `googol.env`; o segredo das sessões e, para o HTTPS (extra), os caminhos do certificado ficam no `secrets.env` de cada máquina, fora do Git. Com HTTPS, o uvicorn cifra a ligação com um certificado autoassinado, e o WebSocket passa a `wss://`.
+
 ## 2. WebSockets
 
 <!-- ~250 palavras (Gonçalo). Do stream gRPC SubscribeStats ao browser: uma subscrição,
