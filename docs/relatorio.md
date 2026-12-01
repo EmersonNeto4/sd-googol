@@ -192,7 +192,7 @@ flowchart LR
 
 | Parte | Onde | O que faz |
 |---|---|---|
-| Model | `models.py` | Classe `Gateway`: o único sítio que usa o gRPC. Métodos `index_url`, `search` e `backlinks`, com retry. A dataclass `SearchPage` leva ao template uma página de resultados já com o número de páginas |
+| Model | `models.py`, `github_auth.py`, `github_api.py` | Classe `Gateway` (`models.py`): o único sítio que usa o gRPC. Métodos `index_url`, `search` e `backlinks`, com retry. A dataclass `SearchPage` leva ao template uma página de resultados já com o número de páginas. Classe `GitHubAuth` (`github_auth.py`): a OAuth App e os tokens de quem autorizou o acesso ao GitHub. `github_api.py`: os pedidos REST ao GitHub (secção 3) |
 | Views | `templates/` | HTML em templates Jinja2, separado do Python. O `base.html` é o esqueleto comum (cabeçalho, rodapé, CSS); cada página estende-o |
 | Controllers | `routes.py` | As rotas: recebem o pedido do browser, chamam o model e escolhem a view |
 
@@ -207,6 +207,9 @@ O `main.py` junta as peças: lê a configuração, cria a ligação à Gateway, 
 | `GET /search?q=...&page=N` | `results.html` | Chama `Search`: 10 resultados, ordenados pelas ligações recebidas, com título (link), URL, citação e número de ligações; "página X de Y", anterior e seguinte. A página no URL começa em 1 |
 | `GET /backlinks?url=...` | `backlinks.html` | Chama `GetBacklinks`: as páginas que apontam para o URL. É a opção associada a cada resultado (o link "ver páginas") |
 | WebSocket `/ws/stats` | painel do `index.html` + `static/stats.js` | Estatísticas em tempo real (secção 2): o browser recebe uma mensagem JSON sempre que algo muda |
+| `GET /github/login?q=...` | (redirect) | Começa o login OAuth 2.0 no GitHub: guarda o `state` e a pesquisa na sessão e redireciona para o GitHub (secção 3) |
+| `GET /github/callback` | `error.html` se falhar | O GitHub volta aqui com o `code`: confere o `state` e o `iss`, troca o `code` pelo token e volta à pesquisa. 400 para um callback inválido, 502 se o GitHub falhar |
+| `POST /github/index` | (redirect para `results.html`) | O botão "Indexar 5 ficheiros do GitHub" dos resultados: pesquisa no GitHub e envia os URLs para a fila pela Gateway. Sem token, vai primeiro ao login |
 | erros 404, 405, 422, 500 | `error.html` | *Exception handlers* no `routes.py`, registados no `main.py`: uma página do Googol em vez do JSON do FastAPI ou de um traceback |
 
 A caixa de pesquisa está no `base.html`, por isso aparece em todas as páginas. As páginas são montadas no servidor e os parâmetros vão no URL (GET): os links das páginas seguinte e anterior são links normais, que funcionam no telemóvel e podem ser guardados. Os termos e os URLs vão nos links com o filtro `urlencode`, para um `&` não partir o URL.
@@ -250,7 +253,63 @@ flowchart LR
 
 ## 3. Integração REST (GitHub com OAuth 2.0, IA)
 
-<!-- Emerson (#51, #52). Já existe o googol/web/github_api.py (PR #57). -->
+O servidor Web consome duas APIs REST externas. Os pedidos são feitos à mão com o `requests` (URL, método, cabeçalhos, corpo, JSON da resposta), sem bibliotecas que escondam a integração (ex.: PyGithub, SDK da OpenAI), como pede o enunciado. Cada integração tem um módulo próprio que não depende do FastAPI nem lê a configuração: recebe tudo por parâmetro, e por isso é testado sozinho, com as respostas HTTP simuladas.
+
+### 3.1 GitHub: indexar 5 ficheiros com os termos da pesquisa
+
+Depois de uma pesquisa, o utilizador pode pedir para indexar os URLs de 5 ficheiros do GitHub que contêm os mesmos termos. O botão está no fim da página de resultados, mesmo quando o Googol ainda não tem resultados para esses termos (é aí que mais jeito dá).
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant W as Servidor Web
+    participant GH as GitHub
+    participant G as Gateway
+    B->>W: POST /github/index (q)
+    W-->>B: 303 para /github/login (ainda sem token)
+    B->>W: GET /github/login
+    W-->>B: 303 para github.com/login/oauth/authorize (client_id, redirect_uri, state)
+    B->>GH: o utilizador autoriza o Googol
+    GH-->>B: 302 para /github/callback (code, state, iss)
+    B->>W: GET /github/callback
+    W->>GH: POST /login/oauth/access_token (code, client_secret)
+    GH-->>W: access_token
+    W-->>B: 303 de volta à pesquisa
+    B->>W: POST /github/index (q)
+    W->>GH: GET /search/code?q=termos&per_page=5 (Bearer token)
+    GH-->>W: 5 ficheiros (html_url)
+    W->>G: IndexUrl x 5 (gRPC)
+    W-->>B: 303 para a pesquisa, que mostra os URLs enviados
+```
+
+**OAuth 2.0 (fluxo *authorization code*):** a pesquisa de código do GitHub exige autenticação. O OAuth deixa o Googol pesquisar em nome do utilizador sem nunca saber a palavra-passe dele: o login é feito no site do GitHub, e o Googol recebe um token, que o utilizador pode revogar. O Googol está registado no GitHub como OAuth App (`GITHUB_CLIENT_ID` e `GITHUB_CLIENT_SECRET`, no `secrets.env`, fora do Git).
+
+1. `GET /github/login` gera um `state` aleatório (`secrets.token_urlsafe`), guarda-o na sessão do browser e redireciona para `https://github.com/login/oauth/authorize` com o `client_id`, o `redirect_uri` e o `state`. Não pede nenhum scope: só acesso público, que chega para pesquisar código em repositórios públicos (confirmado com um token real).
+2. O utilizador autoriza no GitHub, que redireciona o browser para o `redirect_uri` com um `code`, o mesmo `state` e o `iss` (quem emitiu a resposta, RFC 9207).
+3. `GET /github/callback` confere o `state` com `secrets.compare_digest` e tira-o da sessão (cada `state` só serve uma vez); confere o `iss`; e troca o `code` pelo token com um `POST` a `https://github.com/login/oauth/access_token`, com o `client_secret` no corpo e `Accept: application/json`. Este pedido é feito pelo servidor: o `client_secret` nunca passa pelo browser, e o `code` sozinho (que passa pelo browser) não serve para nada.
+
+O `state` é a proteção contra CSRF: sem ele, outro site podia mandar o browser de uma vítima para o nosso callback com um `code` da conta do atacante. O `redirect_uri` é o endereço do callback tal como o browser chega ao servidor (`url_for`), por isso apanha sozinho o `http`/`https` e o IP; tem de ser igual ao registado na OAuth App. O GitHub responde a um `code` recusado (expirado, já usado) com HTTP **200** e um campo `error`, por isso a resposta é verificada pelo conteúdo, e não só pelo código HTTP.
+
+**Onde fica o token:** a sessão do Starlette guarda os dados no próprio cookie, assinado (o browser não os pode alterar) mas **não cifrado** (o browser consegue lê-los). Por isso, no cookie fica só o `state` e um identificador aleatório; o token fica no servidor, num dicionário em memória do model `GitHubAuth` (`app.state.github`), protegido por um lock, porque as rotas correm em várias threads. Se o servidor Web reiniciar, os tokens perdem-se e o botão volta a passar pelo GitHub.
+
+**Pesquisa e indexação:** `POST /github/index` chama `GET https://api.github.com/search/code?q=<termos>&per_page=5`, com `Authorization: Bearer <token>`, `Accept: application/vnd.github+json` e `X-GitHub-Api-Version` (a versão do enunciado). Os termos vão separados por espaços, que o GitHub trata como AND, como a pesquisa do Googol. De cada ficheiro usa-se o `html_url` (a página `github.com/.../blob/...`), e não o conteúdo em bruto (`raw.githubusercontent.com`): o `raw` é `text/plain`, e os downloaders só indexam HTML. Testado com a pesquisa real: as páginas `html_url` dão título, citação e os termos no índice; o `raw` era ignorado.
+
+Os URLs entram na fila pelo `IndexUrl` da Gateway (o servidor Web nunca fala com a Queue), com prioridade, como um URL escrito pelo utilizador: vão para o início da fila, entram mesmo que já tenham sido indexados, e um download falhado volta ao início. Como cada `IndexUrl` põe o seu URL à frente de todos, são enviados do último para o primeiro, para a fila ficar pela ordem de relevância do GitHub. Cada URL passa pela mesma validação dos URLs escritos pelo utilizador (só `http`/`https`), porque a página os mostra como links.
+
+**Post/Redirect/Get:** o `POST /github/index` não desenha a página: guarda o resultado na sessão e redireciona para `/search?q=...`, que o mostra uma vez. Recarregar a página não volta a enviar o formulário nem gasta outra pesquisa no GitHub, que limita a pesquisa de código a cerca de 10 pedidos por minuto.
+
+**Falhas:** todas as falhas do GitHub (rede, timeout de `GITHUB_HTTP_TIMEOUT` segundos, resposta inválida, recusa) chegam às rotas como uma só exceção, `GitHubError`, com uma mensagem para o utilizador; nunca chega um traceback ao browser. Casos com tratamento próprio:
+
+- token recusado (401, ex.: o utilizador revogou o acesso): `GitHubAuthError`; o token é esquecido e o browser volta ao login;
+- limite de pedidos (429, ou 403 com `x-ratelimit-remaining: 0` ou `retry-after`): a página diz quanto esperar, e o token fica (o problema não é dele);
+- a Gateway cai a meio dos 5 envios: os restantes já não são tentados, e a página diz quantos entraram ("Só 2 de 5..."). Repetir não faz mal: um URL que já está na fila só passa outra vez para o início;
+- sem OAuth App no `secrets.env`: o botão não aparece, e o servidor Web avisa no arranque.
+
+**Limitações:** as páginas `html_url` incluem o texto e os links da interface do GitHub (menus, "Sign in"), que entram no índice como ruído, e o crawler segue esses links (no teste real, 68 URLs do GitHub ficaram na fila depois dos 5 ficheiros). Evitar isso obrigava a um parser próprio para o GitHub. Os URLs apontam para um commit fixo (`/blob/<sha>/...`): indexa-se a versão do ficheiro no momento da pesquisa, que nunca deixa de existir nesse URL.
+
+### 3.2 Análise por IA
+
+<!-- Emerson (#52): OpenRouter, a fazer. -->
 
 ## 4. Distribuição de tarefas
 
@@ -298,3 +357,8 @@ Os testes, o relatório e o README são feitos em conjunto.
 | W30 | Painel em tempo real, falha e recuperação em 2 máquinas | Cliente WebSocket na máquina 1 ligado ao servidor Web na máquina 2. Pesquisa no cliente de consola; barrel 2 desligado; página nova indexada com ele em baixo; barrel 2 religado | Cada mudança chega ao painel; o barrel 2 sai da lista, recupera a página que perdeu e volta com o mesmo tamanho de índice | Pass (01/12): a pesquisa aparece no top 10; o barrel 2 sai da lista ~1 s depois de ser desligado; a página nova é indexada "em 1 barrel(s)"; o barrel 2 recupera 1 página e os 2 voltam a 50 palavras. Ao voltar, o barrel 2 aparece ~2 s com "0 palavras" até à verificação seguinte da Gateway (corrigido no #71: ver W32) |
 | W31 | HTTPS em 2 máquinas | Certificado gerado na máquina 2, com o IP dela; servidor Web em HTTPS (branch do #64); página aberta no Chrome da máquina 1 | Certificado válido para o IP da máquina 2; a página e o painel funcionam por `https://` e `wss://` | Pass (01/12): verificação TLS 0 com o certificado como confiável, código 60 sem ele (o aviso do browser); `http://` sem resposta; no Chrome, `location.protocol` é `https:`, e uma pesquisa na consola aparece no painel sem recarregar. Tempo médio do barrel 2 (na outra máquina): 0,01 décimas |
 | W32 | Barrel que volta aparece logo com o tamanho do índice | Testes unitários (`tests/test_gateway.py`, 4 testes, com um barrel falso por gRPC) e teste real: Gateway, 2 barrels, servidor Web e um cliente WebSocket; barrel 2 desligado e religado | Quando volta, o barrel 2 aparece no painel com o tamanho real do índice, e não com 0 | Pass (01/12): com o código anterior, os testes do registo davam 0 palavras (e o painel mostrava 0 durante ~2 s, W30); agora o barrel 2 volta logo com 50 palavras |
+| W33 | Testes unitários do GitHub (REST e OAuth) | `python -m pytest tests/test_config.py tests/test_github_api.py`: 35 testes, com o `requests` substituído por respostas simuladas (segredos fora do Git e exemplo sem valores; `state` e `check_state`; URL de autorização sem o secret; troca do `code`, incluindo a recusa com 200 e `error`; pesquisa de código: parâmetros, limite de 5, sem termos, 401, as três formas de limite de pedidos, 403, 422, falhas de rede, respostas inválidas) | Todos passam; todas as falhas chegam como `GitHubError` | Pass (25/11) |
+| W34 | Testes unitários das rotas do GitHub | `python -m pytest tests/test_web_github.py`: 28 testes com o `TestClient`, a Gateway falsa e o GitHub simulado (login com `state`; callback que guarda o token e volta à pesquisa; token nunca no cookie; `state` errado, ausente ou repetido; `iss` errado; utilizador recusa; troca falhada; botão e aviso na página; indexar pela ordem do GitHub; resultado mostrado uma só vez; 401 esquece o token; limite de pedidos mantém o token; Gateway que cai depois de 2 envios; URLs `javascript:` filtrados; sem OAuth App) | Todos passam | Pass (01/12) |
+| W35 | OAuth e pesquisa de código com o GitHub verdadeiro | OAuth App real; autorizar no browser; trocar o `code` e pesquisar `grpc servicer` com o `github_api.py`; descarregar os 2 primeiros ficheiros (`html_url` e `raw`) com o parser do downloader | Token recebido sem pedir scopes; 5 ficheiros; o `html_url` é indexável e tem os termos | Pass (25/11): 5 ficheiros de 5 repositórios; `html_url` em `text/html` com 346 e 740 palavras e os dois termos no índice; o `raw` em `text/plain`, que o downloader ignora |
+| W36 | Login no GitHub pelo servidor Web | Servidor Web verdadeiro com a OAuth App; abrir `/github/login?q=grpc+servicer` no browser | Volta a `/search?q=grpc+servicer` com o token guardado | Pass (01/12): no log, o callback recebe `code`, `state` e `iss=https://github.com/login/oauth` e responde 303 para a pesquisa |
+| W37 | Indexar 5 ficheiros do GitHub pela Web, de ponta a ponta | Queue, Gateway, 1 barrel, 1 downloader e servidor Web verdadeiros; pesquisar `grpc servicer` (sem resultados no Googol) e carregar no botão (login no GitHub da primeira vez) | Os 5 URLs entram no início da fila; a mesma pesquisa passa a mostrar os ficheiros | Pass (01/12): "5 ficheiro(s) do GitHub enviados para indexar"; a Queue regista os 5 como "pedido do utilizador, para o início da fila", e o 1.º entregue é o 1.º do GitHub; o GitHub respondeu 503 e 429 a alguns downloads, que voltaram ao início da fila e entraram à tentativa seguinte; a pesquisa passou de "Nenhuma página" para 5 resultados |
