@@ -100,7 +100,7 @@ sequenceDiagram
 
 *Figura 2: Login OAuth 2.0 e pesquisa de código no GitHub.*
 
-**Análise por IA:** na primeira página de resultados, o OpenRouter (*chat completions*, modelos gratuitos, com reservas no campo `models`) resume em 3 a 5 frases os títulos e as citações dos 10 resultados. A página chega logo, e o `ai.js` pede a análise depois (`POST /ai/analysis`). A rota usa os resultados guardados pela pesquisa, sem outro `Search`, e guarda cada análise, para poupar o limite diário.
+**Análise por IA:** na primeira página de resultados, o OpenRouter (*chat completions*, modelos gratuitos, com reservas no campo `models`) resume em 3 a 5 frases os títulos e as citações dos 10 resultados. A página chega logo, e o `ai.js` pede a análise depois (`POST /ai/analysis`). A rota usa os resultados guardados pela pesquisa, sem outro `Search`, e guarda cada análise até os resultados mudarem, para poupar o limite diário.
 
 **Falhas:** timeouts, recusas e limites de pedidos chegam como `GitHubError` ou `AIError` e aparecem na página como mensagem, nunca como traceback.
 
