@@ -121,10 +121,13 @@ def search(request: Request, q: str = "", page: int = 1):
         return templates.TemplateResponse(request, "results.html", {"q": q, "error": str(e), **github},
                                           status_code=503)
     # A análise por IA usa os resultados da primeira página, guardados aqui (ver web/ai_analysis.py)
+    # A página só mostra o bloco da análise (e só carrega o ai.js) quando eles foram guardados
     ai = request.app.state.ai
-    if ai.enabled and result.page == 0 and result.results:
+    ai_analysis = ai.enabled and result.page == 0 and bool(result.results)
+    if ai_analysis:
         ai.remember_results(q, result.results)
-    return templates.TemplateResponse(request, "results.html", {"q": q, "search": result, **github})
+    return templates.TemplateResponse(request, "results.html",
+                                      {"q": q, "search": result, "ai_analysis": ai_analysis, **github})
 
 
 @router.get("/backlinks", response_class=HTMLResponse)

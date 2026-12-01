@@ -118,6 +118,24 @@ button {
     justify-content: space-between;
 }
 
+/* Análise por IA: uma caixa à parte, por cima dos resultados */
+.ai {
+    margin: 1rem 0 1.5rem;
+    padding: 0.5rem 1rem;
+    background: #f4f7fb;
+    border-left: 4px solid #1a5fb4;
+}
+
+.ai h2 {
+    margin: 0.25rem 0;
+    font-size: 1.1rem;
+}
+
+.ai .hint {
+    color: #666;
+    font-size: 0.9rem;
+}
+
 /* Indexar ficheiros do GitHub: o botão e o aviso lado a lado, e passam para baixo num ecrã estreito */
 form.github {
     flex-wrap: wrap;

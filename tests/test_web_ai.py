@@ -190,3 +190,59 @@ def test_get_nao_e_aceite(web):
 def test_ai_reasoning_invalido_termina_com_mensagem():
     with pytest.raises(SystemExit, match="AI_REASONING"):
         create_app(web_test_config(AI_REASONING="talvez"))
+
+
+# --- página de resultados -----------------------------------------------------
+
+def test_pagina_mostra_o_bloco_e_carrega_o_ai_js(web, fake_ai):
+    page = web.get("/search", params={"q": "zebra"}).text
+    assert 'id="ai-analysis" data-q="zebra"' in page
+    assert '<script src="/static/ai.js"></script>' in page
+    assert "<noscript>" in page
+    # A página não espera pela IA: a análise só é pedida depois, pelo ai.js
+    assert fake_ai.calls == []
+
+
+def test_ai_js_servido_como_ficheiro_estatico(web):
+    response = web.get("/static/ai.js")
+    assert response.status_code == 200
+    assert "/ai/analysis" in response.text
+    # O texto da IA nunca é interpretado como HTML
+    assert "innerHTML" not in response.text.split("*/", 1)[1]
+
+
+def test_termos_escapados_no_atributo(web):
+    # Umas aspas nos termos não podem fechar o atributo data-q
+    page = web.get("/search", params={"q": 'a" onmouseover="x'}).text
+    assert 'data-q="a&#34; onmouseover=&#34;x"' in page
+
+
+def test_sem_bloco_noutras_paginas(web):
+    page = web.get("/search", params={"q": "zebra", "page": 2}).text
+    assert "ai-analysis" not in page and "ai.js" not in page
+
+
+def test_sem_bloco_sem_resultados(web):
+    web.gateway.total = 0
+    page = web.get("/search", params={"q": "nada"}).text
+    assert "ai-analysis" not in page and "ai.js" not in page
+
+
+def test_sem_bloco_com_a_gateway_em_baixo(web):
+    web.gateway.fail_times = RETRIES
+    response = web.get("/search", params={"q": "zebra"})
+    assert response.status_code == 503
+    assert "ai-analysis" not in response.text
+
+
+def test_sem_bloco_sem_chave(fake_ai):
+    app = create_app(web_test_config())
+    servicer = FakeGateway()
+    server, address = start_server(servicer)
+    app.state.gateway = Gateway(address, RPC_TIMEOUT, RETRIES, RETRY_WAIT)
+    try:
+        page = TestClient(app).get("/search", params={"q": "zebra"}).text
+        assert "zebra" in page and "ai-analysis" not in page and "ai.js" not in page
+    finally:
+        app.state.gateway.close()
+        server.stop(grace=None)
