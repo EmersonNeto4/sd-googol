@@ -30,6 +30,11 @@ header {
     text-decoration: none;
 }
 
+/* A caixa de pesquisa do cabeçalho fica por baixo do logótipo */
+form.search {
+    margin-top: 0.5rem;
+}
+
 footer {
     margin-top: 3rem;
     padding-top: 1rem;
@@ -37,6 +42,80 @@ footer {
     border-top: 1px solid #ddd;
     font-size: 0.85rem;
     color: #666;
+}
+
+/* Formulários: a caixa de texto ocupa a largura que sobra ao lado do botão */
+form {
+    display: flex;
+    gap: 0.5rem;
+}
+
+input {
+    flex: 1;
+    min-width: 0;
+    padding: 0.5rem;
+    font-size: 1rem;
+}
+
+button {
+    padding: 0.5rem 1rem;
+    font-size: 1rem;
+}
+
+/* Resultado de uma ação: confirmação a verde, erro a vermelho */
+.message {
+    color: #26a269;
+}
+
+.error {
+    color: #c01c28;
+}
+
+/* Resultados da pesquisa */
+.summary {
+    color: #666;
+}
+
+.results {
+    padding-left: 1.5rem;
+}
+
+.results li {
+    margin-bottom: 1.25rem;
+}
+
+.results .title {
+    font-size: 1.1rem;
+}
+
+.results .url {
+    color: #26a269;
+    font-size: 0.9rem;
+    overflow-wrap: anywhere;
+}
+
+.results .quote {
+    margin: 0.25rem 0;
+}
+
+.results .links {
+    font-size: 0.9rem;
+    color: #666;
+}
+
+.results .links a {
+    color: inherit;
+}
+
+/* Páginas que apontam para um URL */
+.backlinks li {
+    margin-bottom: 0.5rem;
+}
+
+/* Anterior à esquerda, seguinte à direita */
+.pages {
+    display: flex;
+    justify-content: space-between;
 }
 
 /* URLs longos partem a linha em vez de alargarem a página no telemóvel */

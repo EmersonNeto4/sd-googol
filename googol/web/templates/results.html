@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{#
+    Resultados de uma pesquisa, 10 de cada vez. Variáveis dadas pela rota GET /search:
+      q:      os termos pesquisados (também preenchem a caixa de pesquisa do base.html)
+      search: um web.models.SearchPage (results, total, page a começar em 0, pages,
+              has_previous, has_next), ou nada se a Gateway falhou
+      error:  o motivo, se a Gateway falhou
+    Os links levam os termos (e o URL de cada resultado) com o filtro urlencode: "a&b" passa
+    a "a%26b", senão o & partia o URL em dois parâmetros.
+#}
+
+{% block title %}{{ q }} - Googol{% endblock %}
+
+{% block content %}
+{% if error %}
+    <p class="error">{{ error }}</p>
+{% elif search.total == 0 %}
+    <p>Nenhuma página contém todos os termos de <strong>{{ q }}</strong>.</p>
+{% elif not search.results %}
+    {# Página fora do intervalo, ex.: page=99 numa pesquisa com 3 páginas #}
+    <p>Esta página não existe: a pesquisa tem {{ search.pages }} página(s).
+       <a href="/search?q={{ q|urlencode }}&page=1">Ir para a primeira</a></p>
+{% else %}
+    <p class="summary">{{ search.total }} resultado(s), página {{ search.page + 1 }} de {{ search.pages }}</p>
+
+    <ol class="results" start="{{ search.page * 10 + 1 }}">
+    {% for result in search.results %}
+        <li>
+            <a href="{{ result.url }}" class="title">{{ result.title or "(sem título)" }}</a>
+            <div class="url">{{ result.url }}</div>
+            <p class="quote">{{ result.quote }}</p>
+            {# A opção associada a cada resultado (enunciado, requisito 5): as páginas que apontam para ele #}
+            <div class="links">
+                <a href="/backlinks?url={{ result.url|urlencode }}">{{ result.backlink_count }} ligação(ões) recebida(s) · ver páginas</a>
+            </div>
+        </li>
+    {% endfor %}
+    </ol>
+
+    <nav class="pages">
+        {% if search.has_previous %}
+            <a href="/search?q={{ q|urlencode }}&page={{ search.page }}">&larr; Anterior</a>
+        {% endif %}
+        {% if search.has_next %}
+            <a href="/search?q={{ q|urlencode }}&page={{ search.page + 2 }}">Seguinte &rarr;</a>
+        {% endif %}
+    </nav>
+{% endif %}
+{% endblock %}

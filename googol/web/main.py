@@ -26,12 +26,14 @@ from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 import config
+from web import routes
 from web.models import Gateway
-from web.routes import router
 
 # Pasta deste ficheiro: os caminhos não dependem da pasta onde o servidor é arrancado
 WEB_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -72,8 +74,13 @@ app.add_middleware(SessionMiddleware, secret_key=session_secret)
 app.state.gateway = Gateway(config.address(cfg, "gateway"), RPC_TIMEOUT, RETRIES, RETRY_WAIT)
 
 # Rotas (controllers) e ficheiros estáticos (o CSS e, mais tarde, o JavaScript do WebSocket)
-app.include_router(router)
+app.include_router(routes.router)
 app.mount("/static", StaticFiles(directory=os.path.join(WEB_DIR, "static")), name="static")
+
+# Páginas de erro do Googol em vez das respostas em JSON do FastAPI (handlers no routes.py)
+app.add_exception_handler(StarletteHTTPException, routes.http_error)
+app.add_exception_handler(RequestValidationError, routes.validation_error)
+app.add_exception_handler(Exception, routes.unexpected_error)
 
 
 if __name__ == "__main__":

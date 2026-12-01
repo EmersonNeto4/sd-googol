@@ -198,6 +198,20 @@ flowchart LR
 
 O `main.py` junta as peças: lê a configuração, cria a ligação à Gateway, ativa as sessões e regista as rotas e a pasta `static/` (CSS e JavaScript).
 
+**Páginas e rotas** (controllers em `routes.py`, views em `templates/`):
+
+| Rota | View | O que faz |
+|---|---|---|
+| `GET /` | `index.html` | Página inicial, com o formulário "Indexar um URL" |
+| `POST /index-url` | `index.html` | Valida o URL (só `http://` e `https://`) e chama `IndexUrl`: o URL entra no início da fila. Mostra a confirmação ou o erro (400 se o URL é inválido, 503 se a Gateway ou a fila não respondem), com o URL ainda na caixa |
+| `GET /search?q=...&page=N` | `results.html` | Chama `Search`: 10 resultados, ordenados pelas ligações recebidas, com título (link), URL, citação e número de ligações; "página X de Y", anterior e seguinte. A página no URL começa em 1 |
+| `GET /backlinks?url=...` | `backlinks.html` | Chama `GetBacklinks`: as páginas que apontam para o URL. É a opção associada a cada resultado (o link "ver páginas") |
+| erros 404, 405, 422, 500 | `error.html` | *Exception handlers* no `routes.py`, registados no `main.py`: uma página do Googol em vez do JSON do FastAPI ou de um traceback |
+
+A caixa de pesquisa está no `base.html`, por isso aparece em todas as páginas. As páginas são montadas no servidor e os parâmetros vão no URL (GET): os links das páginas seguinte e anterior são links normais, que funcionam no telemóvel e podem ser guardados. Os termos e os URLs vão nos links com o filtro `urlencode`, para um `&` não partir o URL.
+
+**Entradas inválidas ou maliciosas:** o Jinja2 escapa tudo o que mostra (um `<script>` num URL aparece como texto). As rotas só aceitam endereços web completos, validados com o `urlparse` (esquema `http` ou `https`, o nome de uma máquina e nenhum espaço), e enviam-nos com o esquema em minúsculas, porque a Queue deita fora um `HTTP://` em maiúsculas: na página das ligações, o URL pedido é mostrado como link, e um `javascript:...` vindo de um link preparado por outra pessoa seria executado ao clicar (XSS), porque o escape não o impede. O `POST /index-url` não tem token anti-CSRF: outro site pode submetê-lo a partir do browser de um visitante, mas isso só acrescenta um URL à fila, o que qualquer pessoa na rede já pode fazer diretamente. O número da página é limitado ao maior `int32`, o tipo do campo no `.proto`; um número maior fazia o protobuf lançar uma exceção.
+
 **Processos, threads e sockets:**
 
 - O servidor Web é um processo (`python -m web.main`), servido pelo uvicorn. Escuta HTTP em `0.0.0.0:WEB_PORT`, por isso aceita browsers de outras máquinas e de telemóveis.
@@ -207,7 +221,7 @@ O `main.py` junta as peças: lê a configuração, cria a ligação à Gateway, 
 
 **Configuração:** as chaves `WEB_*` no `googol.env` (porta, timeout, tentativas). O segredo das sessões (`WEB_SESSION_SECRET`) fica no `secrets.env`, fora do Git; sem ele, o servidor gera um aleatório ao arrancar.
 
-**Integração com o servidor gRPC da Meta 1:** o model repete cada pedido até `WEB_RETRIES` vezes, como o `call` do cliente de consola, exceto depois de um timeout: aí a Gateway está viva mas lenta, e repetir fazia o utilizador esperar 3 x 12 s + 2 x 1 s = 38 s em vez de 12 s. Se todas as tentativas falharem, lança `GatewayUnavailable`, e a rota mostra uma página de erro em vez de um erro 500. [RASCUNHO] A página de erro chega na Fase 2.
+**Integração com o servidor gRPC da Meta 1:** o model repete cada pedido até `WEB_RETRIES` vezes, como o `call` do cliente de consola, exceto depois de um timeout: aí a Gateway está viva mas lenta, e repetir fazia o utilizador esperar 3 x 12 s + 2 x 1 s = 38 s em vez de 12 s. Se todas as tentativas falharem, lança `GatewayUnavailable`, e a rota mostra o erro na própria página, com o código 503, em vez de um erro 500. A mensagem mostrada passa por uma lista branca: só as mensagens da própria Gateway ("Nenhum barrel disponível", "A fila de URLs não está disponível") aparecem tal como vêm; um timeout dá "a Gateway não respondeu a tempo", e qualquer outra mensagem da biblioteca gRPC (em inglês, muitas vezes com o IP e a porta da Gateway) dá "não foi possível ligar à Gateway". O texto técnico fica no log do servidor Web. A pesquisa e as ligações dão os mesmos resultados na Web e no cliente de consola (W7, W8).
 
 ## 2. WebSockets
 
@@ -234,5 +248,11 @@ Os testes, o relatório e o README são feitos em conjunto.
 | W1 | Servidor Web arranca e serve a página inicial | `python -m web.main` a partir de `googol/`; pedir `/` e `/static/style.css` | 200 nos dois, com o HTML do template e o CSS | Pass (29/11) |
 | W2 | Servidor Web acessível de fora da máquina | Pedir `/` pelo IP da rede local, e não por `127.0.0.1` | 200: o bind a `0.0.0.0` aceita ligações de outras máquinas | Pass (29/11): pelo IP da rede local da própria máquina. Falta repetir a partir de outra máquina (T17 da Meta 2) |
 | W3 | Arranque sem `secrets.env` | Arrancar o servidor Web sem o ficheiro de segredos | Arranca, com um aviso de que as sessões se perdem ao reiniciar | Pass (29/11) |
-| W4 | Testes unitários do model | `python -m pytest tests/test_web_models.py`: 9 testes com uma Gateway falsa por gRPC (pesquisa e páginas, indexar, backlinks, retry, desistir ao fim das tentativas, Gateway em baixo, `WEB_RETRIES=0`) | Todos passam; nenhuma falha da Gateway chega como exceção por tratar | Pass (29/11) |
-| W5 | Testes unitários da aplicação | `python -m pytest tests/test_web_app.py`: 5 testes com o `TestClient` (página inicial, viewport para telemóvel, CSS, uma só ligação à Gateway, 404) | Todos passam | Pass (29/11) |
+| W4 | Testes unitários do model | `python -m pytest tests/test_web_models.py`: 10 testes com uma Gateway falsa por gRPC (pesquisa e páginas, indexar, backlinks, retry, desistir ao fim das tentativas, Gateway em baixo, Gateway lenta, `WEB_RETRIES=0`) | Todos passam; nenhuma falha da Gateway chega como exceção por tratar, e as mensagens técnicas do gRPC são traduzidas | Pass (29/11) |
+| W5 | Testes unitários da aplicação | `python -m pytest tests/test_web_app.py`: 39 testes com o `TestClient` e a Gateway falsa (página inicial, CSS, indexar, pesquisa e paginação, ligações, entradas inválidas, Gateway em baixo, páginas de erro) | Todos passam | Pass (29/11) |
+| W6 | Indexar um URL pela Web | Queue, Gateway e servidor Web verdadeiros; indexar `https://docs.python.org/3/` pelo formulário | Confirmação na página; o URL entra no início da fila | Pass (29/11): o log da Queue mostra "pedido do utilizador, para o início da fila" |
+| W7 | Pesquisa pela Web, 10 de cada vez, igual à consola | Site local com 25 páginas com "zebra" e números diferentes de ligações; Queue, Gateway, 1 barrel, 1 downloader e servidor Web; pesquisar "zebra" nas páginas 1, 2 e 3 e no cliente de consola | 10 + 10 + 5 resultados, por ordem decrescente de ligações recebidas, com anterior e seguinte certos; a consola mostra os mesmos | Pass (29/11): "25 resultado(s), página 1 de 3", de 24 ligações até 1; os 10 da página 1 iguais na Web e na consola, pela mesma ordem |
+| W8 | Ligações para um resultado pela Web, iguais à consola | No mesmo site, abrir o link "ver páginas" do 1.º resultado; na consola, a opção 1 da mesma pesquisa | A mesma lista nas duas | Pass (29/11): 24 páginas nas duas, iguais |
+| W9 | Falhas vistas da Web | Com o servidor Web a correr: indexar com a Queue desligada; depois com a Gateway desligada; abrir a página inicial sem Gateway | Mensagem de erro na página, sem exceção nem traceback; a página inicial abre | Pass (29/11): 503 em cerca de 2 s com "A fila de URLs não está disponível" e "não foi possível ligar à Gateway" (sem endereços internos); a página inicial responde 200 |
+| W10 | Páginas de erro | No servidor verdadeiro: `/nao-existe`, `/static/nao-existe.css`, GET `/index-url`, `/search?q=zebra&page=abc`; o 500 com um model que lança uma exceção (teste unitário) | Uma página HTML do Googol com o código certo, nunca o JSON do FastAPI nem um traceback | Pass (29/11): 404, 404, 405 e 422 em HTML; o 500 sem traceback nem a mensagem interna |
+| W11 | Entradas inválidas ou maliciosas | Testes unitários: URL sem `http`, sem máquina (`http://`, `https://:80/`), com espaços, IPv6 mal formado (`http://[::1`), campo em falta, `<script>` no URL, `javascript:alert(1)` nas ligações, `a&b` na pesquisa, página 0, negativa e 99999999999, pesquisa vazia; e com a Queue verdadeira, `HTTP://` em maiúsculas | Erro 400 ou mensagem, sem exceção; nada é executado no browser; os links continuam certos; o `HTTP://` entra na fila | Pass (29/11; 30/11 com o `urlparse`): o `HTTP://docs.python.org/3/` chega à fila como `http://docs.python.org/3/` (antes da correção, a Queue deitava-o fora) |

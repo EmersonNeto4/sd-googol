@@ -18,6 +18,12 @@
 <body>
     <header>
         <a href="/" class="logo">Googol</a>
+        {# Pesquisa em todas as páginas. GET: os termos ficam no URL (/search?q=...).
+           Na página de resultados, q traz os termos pesquisados, para a caixa vir preenchida. #}
+        <form method="get" action="/search" class="search">
+            <input type="search" name="q" value="{{ q or '' }}" placeholder="Pesquisar" required>
+            <button type="submit">Pesquisar</button>
+        </form>
     </header>
     <main>
         {% block content %}{% endblock %}
