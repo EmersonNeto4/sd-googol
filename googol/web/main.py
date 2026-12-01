@@ -19,6 +19,7 @@ O ``-m`` corre o módulo como parte do pacote ``web``; a pasta atual
 (``googol/``) entra no caminho do Python, por isso ``import config`` funciona
 como nos outros componentes.
 """
+import asyncio
 import os
 import secrets
 import sys
@@ -34,6 +35,7 @@ from starlette.middleware.sessions import SessionMiddleware
 import config
 from web import routes
 from web.models import Gateway
+from web.stats import StatsHub
 
 # Pasta deste ficheiro: os caminhos não dependem da pasta onde o servidor é arrancado
 WEB_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -44,6 +46,7 @@ try:
     RPC_TIMEOUT = float(config.get(cfg, "WEB_RPC_TIMEOUT"))
     RETRIES = int(config.get(cfg, "WEB_RETRIES"))
     RETRY_WAIT = float(config.get(cfg, "WEB_RETRY_WAIT"))
+    RECONNECT_BACKOFF = float(config.get(cfg, "WEB_RECONNECT_BACKOFF"))
 except ValueError as e:
     sys.exit(f"Erro: valor inválido na configuração do servidor Web: {e}")
 
@@ -59,9 +62,17 @@ if session_secret is None:
 async def lifespan(app):
     """Corre quando o servidor Web arranca (antes do ``yield``) e quando termina (depois).
 
-    No fim, fecha a ligação à Gateway.
+    Arranca a thread que subscreve as estatísticas da Gateway e, no fim,
+    cancela a subscrição, para a Gateway libertar a thread desse stream, e
+    fecha a ligação à Gateway (por esta ordem: a thread usa a ligação).
+    O lifespan corre dentro do ciclo de eventos do uvicorn: é daqui que o hub
+    fica a saber em que ciclo de eventos vivem os WebSockets.
     """
+    app.state.stats.start(asyncio.get_running_loop())
     yield
+    # O stop() espera pela thread (join): numa thread à parte, para não parar o
+    # ciclo de eventos enquanto espera
+    await asyncio.to_thread(app.state.stats.stop)
     app.state.gateway.close()
 
 
@@ -71,7 +82,12 @@ app = FastAPI(title="Googol", lifespan=lifespan)
 app.add_middleware(SessionMiddleware, secret_key=session_secret)
 
 # Âmbito de aplicação (ficha 4): uma só ligação à Gateway, partilhada por todos os pedidos
-app.state.gateway = Gateway(config.address(cfg, "gateway"), RPC_TIMEOUT, RETRIES, RETRY_WAIT)
+app.state.gateway = Gateway(config.address(cfg, "gateway"), RPC_TIMEOUT, RETRIES, RETRY_WAIT,
+                            RECONNECT_BACKOFF)
+
+# Uma só subscrição das estatísticas para todos os browsers (ver web/stats.py).
+# Volta a subscrever de WEB_RETRY_WAIT em WEB_RETRY_WAIT segundos se a Gateway cair.
+app.state.stats = StatsHub(app.state.gateway, RETRY_WAIT)
 
 # Rotas (controllers) e ficheiros estáticos (o CSS e, mais tarde, o JavaScript do WebSocket)
 app.include_router(routes.router)

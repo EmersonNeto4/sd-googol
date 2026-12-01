@@ -10,7 +10,7 @@ espera de um barrel) não bloqueia os pedidos dos outros browsers.
 import os
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, Form, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
@@ -142,6 +142,32 @@ def backlinks(request: Request, url: str = ""):
                                           status_code=503)
     return templates.TemplateResponse(request, "backlinks.html", {"url": url, "backlinks": links})
 
+
+
+@router.websocket("/ws/stats")
+async def stats_websocket(websocket: WebSocket):
+    """Estatísticas em tempo real: o browser liga-se e recebe uma mensagem JSON a cada mudança.
+
+    Como o ``/my-websocket`` da ficha 6. O ``StatsHub`` aceita a ligação e
+    envia logo a última mensagem; depois, a thread do hub envia cada mensagem
+    nova a todos os browsers. O browser nunca envia nada: o ``receive_text``
+    fica à espera só para o servidor saber quando a ligação fecha
+    (``WebSocketDisconnect``), e tirar o browser da lista.
+
+    Ao contrário das outras rotas, é ``async def``: a API do WebSocket do
+    FastAPI é assíncrona, e aqui nada bloqueia (o gRPC está na thread do hub).
+    """
+    hub = websocket.app.state.stats
+    try:
+        # Dentro do try: se a ligação cair a meio do connect (ex.: o browser
+        # fechou logo), o finally tira o browser da lista na mesma
+        await hub.connect(websocket)
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        pass
+    finally:
+        hub.disconnect(websocket)
 
 # ----------------------------------------------------------------------------
 # Páginas de erro

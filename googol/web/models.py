@@ -5,14 +5,16 @@ No MVC do servidor Web, este módulo é o *model*: as rotas (controllers, em
 aos templates (views). Nenhuma rota usa o gRPC diretamente.
 
 O servidor Web é mais um cliente da Gateway, como o ``client.py`` da Meta 1:
-usa os mesmos métodos remotos (``IndexUrl``, ``Search``, ``GetBacklinks``),
-por isso os utilizadores da Web e da consola veem a mesma informação.
+usa os mesmos métodos remotos (``IndexUrl``, ``Search``, ``GetBacklinks``,
+``SubscribeStats``), por isso os utilizadores da Web e da consola veem a
+mesma informação.
 """
 import math
 import time
 from dataclasses import dataclass
 
 import grpc
+from google.protobuf import empty_pb2
 
 import googol_pb2
 import googol_pb2_grpc
@@ -79,6 +81,22 @@ class SearchPage:
         return self.page + 1 < self.pages
 
 
+def stats_to_dict(stats):
+    """Converte uma mensagem ``Stats`` do ``googol.proto`` num dict, pronto para JSON.
+
+    É este dict que vai por WebSocket para o browser. O tempo médio vai sem
+    arredondar: o JavaScript mostra-o com 2 casas decimais, como o cliente de
+    consola.
+    """
+    return {
+        "top": [{"query": top.query, "count": top.count} for top in stats.top_searches],
+        "barrels": [{"id": barrel.id,
+                     "index_size": barrel.index_size,
+                     "avg_tenths": barrel.avg_response_tenths}
+                    for barrel in stats.barrels],
+    }
+
+
 class Gateway:
     """Acesso à Gateway por gRPC, com retry.
 
@@ -88,7 +106,7 @@ class Gateway:
     browsers diferentes partilham a mesma ligação.
     """
 
-    def __init__(self, address, rpc_timeout, retries, retry_wait):
+    def __init__(self, address, rpc_timeout, retries, retry_wait, reconnect_backoff=5):
         """Prepara a ligação à Gateway.
 
         O ``insecure_channel`` não liga logo: a ligação só é feita no primeiro
@@ -98,8 +116,18 @@ class Gateway:
         :param rpc_timeout: segundos até desistir de cada tentativa.
         :param retries: número de tentativas antes de desistir.
         :param retry_wait: segundos de espera entre tentativas.
+        :param reconnect_backoff: espera máxima, em segundos, entre tentativas
+            de voltar a ligar à Gateway (ver abaixo).
         """
-        self.channel = grpc.insecure_channel(address)
+        # Quando não consegue ligar, o canal gRPC volta a tentar com espera
+        # exponencial, que por omissão chega aos 120 s; enquanto espera, os
+        # pedidos falham logo, mesmo com a Gateway de volta. Com a Gateway em
+        # baixo 4 minutos, o servidor Web só recuperava cerca de 1 minuto depois
+        # de ela voltar (apontado pelo Emerson na revisão do #62, e medido).
+        # Este limite faz o canal tentar pelo menos de reconnect_backoff em
+        # reconnect_backoff segundos.
+        self.channel = grpc.insecure_channel(
+            address, options=[("grpc.max_reconnect_backoff_ms", int(reconnect_backoff * 1000))])
         self.stub = googol_pb2_grpc.GatewayStub(self.channel)
         self.rpc_timeout = rpc_timeout
         self.retries = retries
@@ -175,6 +203,17 @@ class Gateway:
         """
         response = self._call(self.stub.GetBacklinks, googol_pb2.Url(url=url))
         return list(response.urls)
+
+    def subscribe_stats(self):
+        """Abre a subscrição das estatísticas: um stream gRPC que fica aberto.
+
+        Devolve o stream: um ``for stats in stream`` fica parado até a Gateway
+        enviar uma mensagem, e a Gateway só envia quando algo muda. Não tem
+        timeout nem retry, porque é para ficar aberto enquanto o servidor Web
+        estiver a correr: quem o usa (``web.stats.StatsHub``) trata as falhas e
+        volta a subscrever. ``stream.cancel()`` termina a subscrição.
+        """
+        return self.stub.SubscribeStats(empty_pb2.Empty())
 
     def close(self):
         """Fecha a ligação à Gateway. Chamado no lifespan do ``main.py``, quando o servidor Web termina."""
