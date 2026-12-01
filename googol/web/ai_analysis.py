@@ -13,7 +13,9 @@ Guarda duas caches em memória, por pesquisa:
 - **as análises já feitas**. Os modelos gratuitos do OpenRouter têm um limite
   diário de pedidos (50 por dia): recarregar a página ou repetir a pesquisa
   não gasta outro. Os erros não ficam guardados, para a próxima tentativa
-  pedir outra vez.
+  pedir outra vez. Quando a primeira página de uma pesquisa muda (ex.: foram
+  indexadas páginas novas), a análise guardada é esquecida, porque já não
+  corresponde aos resultados mostrados.
 
 As duas têm um tamanho máximo: quando enchem, sai a pesquisa usada há mais
 tempo. As rotas correm em várias threads, por isso as caches são protegidas por
@@ -76,12 +78,22 @@ class AIAnalyst:
     def remember_results(self, query, results):
         """Guarda os resultados da primeira página de ``query`` para a análise.
 
+        Se a página for diferente da que estava guardada, esquece a análise
+        desta pesquisa: foi feita com os resultados antigos.
+
         :param results: as mensagens ``SearchResult`` (ou ``dict``) da página;
             só o título e a citação são guardados.
         """
+        key = cache_key(query)
         page = [{"title": _field(r, "title"), "quote": _field(r, "quote")} for r in results]
         with self._lock:
-            self._put(self._results, cache_key(query), page)
+            if self._results.get(key) == page:
+                # A mesma página: fica a lista guardada, para um pedido à IA em
+                # curso saber que os resultados não mudaram (ver analysis)
+                page = self._results[key]
+            else:
+                self._analyses.pop(key, None)
+            self._put(self._results, key, page)
 
     def has_results(self, query):
         """``True`` se a primeira página de ``query`` foi mostrada e tinha resultados."""
@@ -107,7 +119,10 @@ class AIAnalyst:
         text = ai_api.analyse(self.url, self.api_key, self.models, messages, self.timeout,
                               reasoning=self.reasoning)
         with self._lock:
-            self._put(self._analyses, key, text)
+            # Só fica em cache se os resultados não mudaram durante o pedido à IA:
+            # senão, a análise dos resultados antigos ficava guardada para os novos
+            if self._results.get(key) is results:
+                self._put(self._analyses, key, text)
         return text
 
 

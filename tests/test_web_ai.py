@@ -71,6 +71,62 @@ def test_erro_nao_fica_em_cache(fake_ai):
     assert len(fake_ai.calls) == 2
 
 
+def test_resultados_novos_esquecem_a_analise(fake_ai):
+    # Mais páginas indexadas: a mesma pesquisa passa a ter outros resultados
+    ai = analyst()
+    ai.remember_results("coimbra", RESULTS)
+    assert ai.analysis("coimbra") == "Análise dos resultados."
+    fake_ai.result = FakeResponse(json_data=completion("Análise dos 2 resultados."))
+    ai.remember_results("coimbra", RESULTS + [{"title": "Sé Velha", "quote": "Século XII."}])
+    assert ai.analysis("coimbra") == "Análise dos 2 resultados."
+    assert len(fake_ai.calls) == 2
+    assert "Sé Velha: Século XII." in fake_ai.calls[1][1]["json"]["messages"][1]["content"]
+
+
+def test_mesmos_resultados_mantem_a_analise(fake_ai):
+    # Recarregar a página mostra os mesmos resultados: não gasta outro pedido
+    ai = analyst()
+    ai.remember_results("coimbra", RESULTS)
+    ai.analysis("coimbra")
+    ai.remember_results("coimbra", [dict(r) for r in RESULTS])
+    ai.analysis("coimbra")
+    assert len(fake_ai.calls) == 1
+
+
+def test_resultados_mudam_durante_o_pedido(monkeypatch):
+    # A análise dos resultados antigos não pode ficar em cache para os novos
+    ai = analyst()
+    ai.remember_results("coimbra", RESULTS)
+    fake = FakeRequest(FakeResponse(json_data=completion("Análise antiga.")))
+
+    def post_while_results_change(url, **kwargs):
+        ai.remember_results("coimbra", [{"title": "Outra", "quote": "Página nova."}])
+        return fake(url, **kwargs)
+
+    monkeypatch.setattr(ai_api.requests, "post", post_while_results_change)
+    assert ai.analysis("coimbra") == "Análise antiga."
+    fake.result = FakeResponse(json_data=completion("Análise nova."))
+    monkeypatch.setattr(ai_api.requests, "post", fake)
+    assert ai.analysis("coimbra") == "Análise nova."
+    assert "Outra: Página nova." in fake.calls[1][1]["json"]["messages"][1]["content"]
+
+
+def test_mesmos_resultados_durante_o_pedido_mantem_a_cache(monkeypatch):
+    # Recarregar a página enquanto a análise está a ser gerada não a deixa fora da cache
+    ai = analyst()
+    ai.remember_results("coimbra", RESULTS)
+    fake = FakeRequest(FakeResponse(json_data=completion("Análise.")))
+
+    def post_while_page_reloads(url, **kwargs):
+        ai.remember_results("coimbra", [dict(r) for r in RESULTS])
+        return fake(url, **kwargs)
+
+    monkeypatch.setattr(ai_api.requests, "post", post_while_page_reloads)
+    ai.analysis("coimbra")
+    ai.analysis("coimbra")
+    assert len(fake.calls) == 1
+
+
 def test_caches_tem_tamanho_maximo(fake_ai):
     ai = analyst(max_entries=2)
     for query in ("a", "b", "c"):
