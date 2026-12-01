@@ -7,6 +7,8 @@
       error:  o motivo, se a Gateway falhou
       github_enabled, github_connected, github_result: o bloco "Indexar ficheiros do GitHub"
               (ver github_context no routes.py)
+      ai_analysis: True se a página mostra o bloco da análise por IA (só na primeira página,
+              com resultados, e com a chave da IA configurada)
     Os links levam os termos (e o URL de cada resultado) com o filtro urlencode: "a&b" passa
     a "a%26b", senão o & partia o URL em dois parâmetros.
 #}
@@ -24,6 +26,20 @@
        <a href="/search?q={{ q|urlencode }}&page=1">Ir para a primeira</a></p>
 {% else %}
     <p class="summary">{{ search.total }} resultado(s), página {{ search.page + 1 }} de {{ search.pages }}</p>
+
+    {#
+        Análise por IA dos resultados (enunciado, secção 6). A página chega logo, sem a análise:
+        o static/ai.js pede-a depois ao servidor (POST /ai/analysis), porque a IA demora alguns
+        segundos. Os termos vão no atributo data-q, que o Jinja2 escapa como o resto do HTML.
+    #}
+    {% if ai_analysis %}
+    <section class="ai" id="ai-analysis" data-q="{{ q }}">
+        <h2>Análise por IA</h2>
+        <p id="ai-text"></p>
+        <noscript><p class="error">A análise por IA precisa de JavaScript ativo no browser.</p></noscript>
+        <p class="hint">Gerada a partir das citações dos resultados desta página. Pode conter erros.</p>
+    </section>
+    {% endif %}
 
     <ol class="results" start="{{ search.page * 10 + 1 }}">
     {% for result in search.results %}
@@ -72,5 +88,11 @@
             <span class="hint">Da primeira vez, o GitHub pede para autorizar o acesso.</span>
         {% endif %}
     </form>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if ai_analysis %}
+<script src="/static/ai.js"></script>
 {% endif %}
 {% endblock %}
