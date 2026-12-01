@@ -8,7 +8,7 @@ numa pool de threads, por isso uma chamada gRPC que demore (ex.: a Gateway à
 espera de um barrel) não bloqueia os pedidos dos outros browsers.
 """
 import os
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 from fastapi import APIRouter, Form, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
@@ -16,6 +16,9 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from web import github_api
+from web.github_api import GitHubAuthError, GitHubError
+from web.github_auth import InvalidCallback
 from web.models import GatewayUnavailable
 
 router = APIRouter()
@@ -108,12 +111,14 @@ def search(request: Request, q: str = "", page: int = 1):
     # O page do SearchRequest é um int32 no .proto: um número maior (ex.: page=99999999999
     # escrito no URL) fazia o protobuf lançar ValueError. Fica uma página que não existe.
     page = min(max(page, 1), MAX_PAGE)
+    # O bloco "Indexar ficheiros do GitHub" da página (ver github_context)
+    github = github_context(request)
     try:
         result = request.app.state.gateway.search(q, page - 1)
     except GatewayUnavailable as e:
-        return templates.TemplateResponse(request, "results.html", {"q": q, "error": str(e)},
+        return templates.TemplateResponse(request, "results.html", {"q": q, "error": str(e), **github},
                                           status_code=503)
-    return templates.TemplateResponse(request, "results.html", {"q": q, "search": result})
+    return templates.TemplateResponse(request, "results.html", {"q": q, "search": result, **github})
 
 
 @router.get("/backlinks", response_class=HTMLResponse)
@@ -141,6 +146,164 @@ def backlinks(request: Request, url: str = ""):
         return templates.TemplateResponse(request, "backlinks.html", {"url": url, "error": str(e)},
                                           status_code=503)
     return templates.TemplateResponse(request, "backlinks.html", {"url": url, "backlinks": links})
+
+
+# ----------------------------------------------------------------------------
+# Ligação ao GitHub por OAuth 2.0 (fluxo authorization code)
+#
+# 1. /github/login guarda um state na sessão e manda o browser para o GitHub;
+# 2. o utilizador autoriza no GitHub, que manda o browser para /github/callback
+#    com um code e o mesmo state;
+# 3. o callback confere o state e troca o code por um token, que fica no
+#    servidor (web/github_auth.py), e volta à pesquisa onde o utilizador estava.
+#
+# O redirect_uri é o endereço do callback tal como o browser chega a este
+# servidor (url_for): apanha sozinho o http/https e o IP da máquina. Tem de ser
+# igual ao "Authorization callback URL" registado na OAuth App do GitHub.
+# ----------------------------------------------------------------------------
+
+GITHUB_DISABLED = ("A indexação de ficheiros do GitHub não está configurada neste servidor "
+                   "(faltam GITHUB_CLIENT_ID e GITHUB_CLIENT_SECRET no secrets.env).")
+# Chave da sessão com a pesquisa para onde voltar depois do login
+GITHUB_RETURN_KEY = "github_return_q"
+# Chave da sessão com o resultado do último "Indexar ficheiros do GitHub", mostrado uma vez
+GITHUB_RESULT_KEY = "github_result"
+
+
+def github_context(request):
+    """Variáveis do bloco do GitHub no ``results.html``.
+
+    - ``github_enabled``: há OAuth App configurada (senão o bloco não aparece);
+    - ``github_connected``: este browser já autorizou o acesso ao GitHub;
+    - ``github_result``: o resultado do último pedido de indexação, se houver.
+      Sai da sessão aqui, por isso só aparece uma vez (recarregar a página
+      não o mostra outra vez).
+    """
+    github = request.app.state.github
+    return {"github_enabled": github.enabled,
+            "github_connected": github.token(request.session) is not None,
+            "github_result": request.session.pop(GITHUB_RESULT_KEY, None)}
+
+
+def error_page(request, status, message):
+    """A página de erro do Googol com o código HTTP ``status`` e a explicação ``message``."""
+    return templates.TemplateResponse(request, "error.html", {"status": status, "message": message},
+                                      status_code=status)
+
+
+@router.get("/github/login")
+def github_login(request: Request, q: str = ""):
+    """Começa o login no GitHub: guarda a pesquisa ``q`` e redireciona para a página de autorização."""
+    github = request.app.state.github
+    if not github.enabled:
+        return error_page(request, 503, GITHUB_DISABLED)
+    request.session[GITHUB_RETURN_KEY] = q.strip()
+    redirect_uri = str(request.url_for("github_callback"))
+    # 303: o browser segue o redirect com um GET
+    return RedirectResponse(github.login_url(request.session, redirect_uri), status_code=303)
+
+
+@router.get("/github/callback")
+def github_callback(request: Request, code: str = "", state: str = "", iss: str | None = None,
+                    error: str = ""):
+    """O GitHub devolve o browser para aqui depois de o utilizador autorizar (ou recusar).
+
+    - ``error`` (ex.: ``access_denied``): o utilizador recusou, ou o GitHub não
+      concluiu a autorização. Mostra o motivo; não há token;
+    - ``state`` ou ``iss`` errados: o callback não pertence a um login começado
+      neste browser (400). É a proteção contra CSRF;
+    - a troca do ``code`` falhou (GitHub sem responder, ``code`` expirado): 502;
+    - tudo certo: o token fica guardado no servidor e o browser volta à pesquisa.
+    """
+    github = request.app.state.github
+    if not github.enabled:
+        return error_page(request, 503, GITHUB_DISABLED)
+    if error:
+        github.cancel_login(request.session)
+        if error == "access_denied":
+            return error_page(request, 400, "O acesso ao GitHub não foi autorizado.")
+        return error_page(request, 400, f"O GitHub não concluiu a autorização ({error}).")
+    if not code:
+        return error_page(request, 400, "Falta o código de autorização do GitHub.")
+    try:
+        github.finish_login(request.session, code, state, iss, str(request.url_for("github_callback")))
+    except InvalidCallback as e:
+        return error_page(request, 400, str(e))
+    except GitHubError as e:
+        # 502 = o servidor Web funcionou, mas o serviço de que depende (o GitHub) falhou
+        return error_page(request, 502, str(e))
+    q = request.session.pop(GITHUB_RETURN_KEY, "")
+    return RedirectResponse(f"/search?{urlencode({'q': q})}" if q else "/", status_code=303)
+
+
+@router.post("/github/index")
+def github_index(request: Request, q: str = Form("")):
+    """Indexa os 5 ficheiros do GitHub que contêm os termos da pesquisa ``q``.
+
+    É o botão do ``results.html``. Pesquisa no GitHub (``/search/code``) e envia
+    os URLs encontrados para o início da fila, pela Gateway, como um URL
+    escrito pelo utilizador.
+
+    - Sem token (o browser ainda não autorizou o acesso, ou o servidor
+      reiniciou): vai primeiro ao login no GitHub, que volta a esta pesquisa;
+    - token recusado pelo GitHub (expirado ou revogado): esquece-o e volta ao login;
+    - noutros casos, guarda o resultado (ou o erro) na sessão e volta à página
+      de resultados, que o mostra (Post/Redirect/Get: recarregar a página não
+      volta a enviar o formulário nem gasta outra pesquisa no GitHub).
+    """
+    q = q.strip()
+    if not q:
+        return RedirectResponse("/", status_code=303)
+    github = request.app.state.github
+    if not github.enabled:
+        return error_page(request, 503, GITHUB_DISABLED)
+    results_page = f"/search?{urlencode({'q': q})}"
+    login_page = f"/github/login?{urlencode({'q': q})}"
+    token = github.token(request.session)
+    if token is None:
+        return RedirectResponse(login_page, status_code=303)
+    try:
+        urls = github_api.search_code(q.split(), token, github.timeout)
+    except GitHubAuthError:
+        github.forget(request.session)
+        return RedirectResponse(login_page, status_code=303)
+    except GitHubError as e:
+        request.session[GITHUB_RESULT_KEY] = {"error": str(e), "urls": []}
+        return RedirectResponse(results_page, status_code=303)
+    request.session[GITHUB_RESULT_KEY] = send_to_index(request.app.state.gateway, urls)
+    return RedirectResponse(results_page, status_code=303)
+
+
+def send_to_index(gateway, urls):
+    """Envia os ``urls`` do GitHub para a fila pela Gateway e descreve o resultado para a página.
+
+    O ``IndexUrl`` põe cada URL à frente de todos, por isso são enviados do
+    último para o primeiro: no fim, a fila fica pela ordem de relevância do
+    GitHub. Se a Gateway deixar de responder a meio, os restantes já não são
+    tentados (cada um esperava as tentativas todas), e a mensagem diz quantos
+    entraram. Repetir o pedido não faz mal: um URL que já está na fila passa
+    só outra vez para o início.
+
+    Cada URL passa pelo ``clean_web_url``, como o que o utilizador escreve: a
+    página mostra-os como links, e só endereços ``http``/``https`` são seguros.
+
+    :return: ``dict`` com ``message`` ou ``error`` e a lista ``urls`` enviada.
+    """
+    urls = [clean for clean in map(clean_web_url, urls) if clean]
+    if not urls:
+        return {"message": "O GitHub não encontrou ficheiros com estes termos.", "urls": []}
+    sent = []
+    for url in reversed(urls):
+        try:
+            gateway.index_url(url)
+        except GatewayUnavailable as e:
+            return {"error": f"Só {len(sent)} de {len(urls)} ficheiro(s) do GitHub foram enviados "
+                             f"para indexar. {e}",
+                    "urls": sent[::-1]}
+        sent.append(url)
+    return {"message": f"{len(urls)} ficheiro(s) do GitHub enviados para indexar. "
+                       "Aparecem nas pesquisas depois de os downloaders os processarem.",
+            "urls": urls}
 
 
 

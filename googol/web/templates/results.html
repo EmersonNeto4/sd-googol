@@ -5,6 +5,8 @@
       search: um web.models.SearchPage (results, total, page a começar em 0, pages,
               has_previous, has_next), ou nada se a Gateway falhou
       error:  o motivo, se a Gateway falhou
+      github_enabled, github_connected, github_result: o bloco "Indexar ficheiros do GitHub"
+              (ver github_context no routes.py)
     Os links levam os termos (e o URL de cada resultado) com o filtro urlencode: "a&b" passa
     a "a%26b", senão o & partia o URL em dois parâmetros.
 #}
@@ -45,5 +47,30 @@
             <a href="/search?q={{ q|urlencode }}&page={{ search.page + 2 }}">Seguinte &rarr;</a>
         {% endif %}
     </nav>
+{% endif %}
+
+{#
+    Indexar ficheiros do GitHub (enunciado, secção 6): pesquisa no GitHub os ficheiros com estes
+    termos e envia 5 URLs para o início da fila. Fica fora do if de cima: é útil sobretudo quando
+    o Googol ainda não tem resultados para estes termos. Sem a OAuth App configurada, não aparece.
+#}
+{% if github_result %}
+    <div class="github-result">
+        <p class="{{ 'error' if github_result.error else 'message' }}">{{ github_result.error or github_result.message }}</p>
+        {% if github_result.urls %}
+        <ul>
+            {% for url in github_result.urls %}<li><a href="{{ url }}">{{ url }}</a></li>{% endfor %}
+        </ul>
+        {% endif %}
+    </div>
+{% endif %}
+{% if github_enabled and not error %}
+    <form method="post" action="/github/index" class="github">
+        <input type="hidden" name="q" value="{{ q }}">
+        <button type="submit">Indexar 5 ficheiros do GitHub com estes termos</button>
+        {% if not github_connected %}
+            <span class="hint">Da primeira vez, o GitHub pede para autorizar o acesso.</span>
+        {% endif %}
+    </form>
 {% endif %}
 {% endblock %}

@@ -4,7 +4,7 @@ Motor de pesquisa distribuído em **Python + gRPC**, com frontend Web em **FastA
 Grupo de 2: Emerson Neto · Gonçalo Bento.
 
 - **Meta 1** (motor distribuído em gRPC): entregue a 01/11/2026.
-- **Meta 2** (frontend Web, WebSockets, pesquisa de código no GitHub com OAuth 2.0 e análise por IA via REST): **prazo por confirmar** (issue #47). As tarefas estão no milestone *Meta 2* do GitHub.
+- **Meta 2** (frontend Web, WebSockets, pesquisa de código no GitHub com OAuth 2.0 e análise por IA via REST): entrega a **13/12/2026**. As tarefas estão no milestone *Meta 2* do GitHub.
 
 As regras abaixo são para cumprir sempre, por qualquer elemento do grupo e por qualquer sessão do Claude Code. Se um pedido entrar em conflito com uma delas, para e pergunta antes de avançar.
 
@@ -20,8 +20,8 @@ Fichas das aulas práticas em [aulas/](aulas/), com os enunciados em `docs/ficha
 - **`dev`** é o branch de integração e o branch principal do repositório no GitHub. Todo o trabalho entra primeiro em `dev`.
 - **Ninguém faz push direto para `main` nem para `dev`.** Tudo entra por Pull Request, incluindo documentação.
 - **Um branch por tarefa, criado a partir de `dev`:** `feat/...`, `fix/...`, `docs/...`.
-- **Os PRs vão para `dev`** (`gh pr create --base dev`). Quem revê e faz *Squash and merge* é **o outro elemento**, nunca o autor.
-- **A descrição do PR leva `Closes #N`** para cada issue que resolve. Como o `dev` é o branch principal, a issue fecha-se sozinha no merge.
+- **Os PRs vão para `dev`** (`gh pr create --base dev`). Quem revê e faz o merge (*Merge pull request*: o repositório só permite merge commits) é **o outro elemento**, nunca o autor.
+- **A descrição do PR leva `Closes #N`** para cada issue que resolve. Como o `dev` é o branch principal, a issue fecha-se sozinha no merge. Uma issue que nenhum PR resolve (ex.: perguntas ao professor) fecha-se à mão, com um comentário que diz como ficou resolvida.
 - **Mensagens de commit** no formato `componente: o que mudou`, em português (ex.: `barrel: ordenar resultados por backlinks`).
 - **Nunca fazer commit de** `.venv/`, `__pycache__/`, `*_pb2.py`, `*_pb2_grpc.py` nem dos dados dos barrels ou da queue.
 

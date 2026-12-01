@@ -25,6 +25,8 @@ import requests
 
 AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
 TOKEN_URL = "https://github.com/login/oauth/access_token"
+# Valor do parâmetro iss que o GitHub junta ao callback (RFC 9207): identifica quem emitiu a resposta
+ISSUER = "https://github.com/login/oauth"
 SEARCH_CODE_URL = "https://api.github.com/search/code"
 # Versão da API REST indicada no enunciado; o GitHub mantém o formato das
 # respostas enquanto a versão pedida for suportada
