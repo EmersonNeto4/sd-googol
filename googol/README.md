@@ -17,7 +17,7 @@ googol/
 ├── gateway.py            # entrada dos clientes, registo dos barrels, failover, estatísticas
 ├── client.py             # interface de linha de comandos, fala só com a Gateway
 └── web/                  # servidor Web (Meta 2), FastAPI com arquitetura MVC; é mais um cliente da Gateway
-    ├── main.py           #   cria a app (sessões, ligação à Gateway, rotas) e arranca o uvicorn em 0.0.0.0
+    ├── main.py           #   create_app(cfg): sessões, ligação à Gateway, rotas; o arranque lê a configuração e corre o uvicorn em 0.0.0.0
     ├── models.py         #   MODEL: acesso à Gateway por gRPC, com retry, e os dados das páginas
     ├── routes.py         #   CONTROLLERS: as rotas que o browser pede e o WebSocket /ws/stats
     ├── stats.py          #   estatísticas em tempo real: uma subscrição à Gateway reenviada por WebSocket
