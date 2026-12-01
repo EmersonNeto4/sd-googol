@@ -1,7 +1,7 @@
 # Googol — Motor de pesquisa distribuído
 
-Projeto de Sistemas Distribuídos 2026/27 (LIACD, Universidade de Coimbra), Meta 1.
-Implementação em **Python + gRPC**.
+Projeto de Sistemas Distribuídos 2026/27 (LIACD, Universidade de Coimbra), Metas 1 e 2.
+Implementação em **Python + gRPC**, com um frontend Web em **FastAPI**.
 
 **Grupo:** Emerson Neto · Gonçalo Bento
 
@@ -9,7 +9,7 @@ Implementação em **Python + gRPC**.
 
 ```text
 .
-├── googol/            # Código do projeto (Gateway, Barrels, Downloaders, Queue, Cliente), ver googol/README.md
+├── googol/            # Código do projeto (Gateway, Barrels, Downloaders, Queue, Cliente, Servidor Web), ver googol/README.md
 ├── tests/             # Testes unitários (pytest)
 ├── requirements.txt
 └── RELATORIO.md       # Relatório da Meta 1
@@ -49,8 +49,9 @@ Toda a configuração está em `googol/config/`, em ficheiros `.env` (uma `CHAVE
 |---|---|
 | `googol.env` | Partilhado, igual em todas as máquinas: endereço e porta da Gateway e da Queue, timeouts, URL inicial |
 | `barrel1.env`, `barrel2.env` | Um por barrel: id, porta, IP da máquina e ficheiro de dados próprio |
+| `secrets.env` | Opcional e fora do Git: chaves das APIs externas e o segredo das sessões do servidor Web. Cria-se a partir do `secrets.env.example`; sem ele, só ficam desativadas as funcionalidades que precisam dessas chaves |
 
-Para correr em **várias máquinas**, mudar `GATEWAY_HOST` e `QUEUE_HOST` em `googol.env` para o IP da máquina onde cada um corre. Em cada `barrelN.env`, `BARREL_HOST` é o IP da máquina desse barrel. Os servidores fazem sempre bind a `0.0.0.0`.
+Para correr em **várias máquinas**, mudar `GATEWAY_HOST` e `QUEUE_HOST` em `googol.env` para o IP da máquina onde cada um corre. Em cada `barrelN.env`, `BARREL_HOST` é o IP da máquina desse barrel. Os servidores fazem sempre bind a `0.0.0.0`. Na máquina do servidor Web, `GATEWAY_HOST` é o IP da máquina da Gateway.
 
 Qualquer valor pode ser substituído só para uma execução, com uma variável de ambiente com o mesmo nome:
 
@@ -84,6 +85,7 @@ Todos os comandos correm a partir de `googol/`, cada um num terminal (ou noutra 
 
    Cada downloader trata um URL de cada vez e envia cada página para todos os barrels registados na Gateway. Se a Queue ou a Gateway ainda não estiverem a correr, ou se não houver barrels, o downloader espera e volta a tentar sozinho, por isso a ordem de arranque não o afeta. Termina com Ctrl+C. As chaves `DOWNLOADER_*` do `googol.env` definem os timeouts, as repetições do envio aos barrels e a espera com a fila vazia.
 5. **Cliente:** `python client.py`. Pode haver vários, em qualquer máquina: só precisam de `GATEWAY_HOST` e `GATEWAY_PORT` no `googol.env`. O menu tem 4 opções: indexar um URL, pesquisar (10 resultados por página: `s` seguinte, `a` anterior, o número de um resultado mostra as páginas que apontam para ele), estatísticas em tempo real (Enter para voltar) e sair. Se a Gateway não responder, o cliente tenta outra vez durante cerca de 20 s. As chaves `CLIENT_*` do `googol.env` definem o timeout, as tentativas e a espera entre elas.
+6. **Servidor Web:** `python -m web.main` (com o `-m`, também a partir de `googol/`). Abrir no browser `http://<IP da máquina do servidor Web>:8000` (ou `http://127.0.0.1:8000` na mesma máquina). Tal como o cliente, só fala com a Gateway, por isso só precisa de `GATEWAY_HOST` e `GATEWAY_PORT`, e pode correr ao mesmo tempo que o cliente de consola, com a mesma informação. A porta é `WEB_PORT` no `googol.env`; as chaves `WEB_RPC_TIMEOUT`, `WEB_RETRIES` e `WEB_RETRY_WAIT` definem o timeout e as tentativas antes de mostrar uma página de erro. O servidor arranca mesmo com a Gateway em baixo.
 
 Para começar com o estado limpo, apagar a pasta `googol/data/`.
 
