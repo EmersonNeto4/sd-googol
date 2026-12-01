@@ -75,9 +75,34 @@ Gateway --stream gRPC SubscribeStats--> thread do StatsHub --fila--> tarefa de e
 
 ## 3. Integração REST
 
-<!-- ~250 palavras. EMERSON (#51, #52): GitHub /search/code com OAuth 2.0 feito à mão
-     (redirect, state, troca do code pelo token, onde fica o token) e análise por IA via REST
-     (fornecedor, pedido, falhas). -->
+<!-- ~250 palavras (Emerson). GitHub /search/code com OAuth 2.0 feito à mão (redirect, state,
+     troca do code pelo token, onde fica o token) e análise por IA via REST (fornecedor, pedido,
+     falhas). Detalhes em docs/relatorio.md, secções 3.1 e 3.2. -->
+
+O servidor Web consome duas APIs REST com pedidos HTTP escritos à mão (`requests`), sem PyGithub nem SDKs. Cada integração tem um módulo testado com respostas simuladas (`github_api.py`, `ai_api.py`) e um model com o estado (`GitHubAuth`, `AIAnalyst`). As chaves ficam no `secrets.env`, fora do Git.
+
+**GitHub com OAuth 2.0:** o botão "Indexar 5 ficheiros do GitHub" pesquisa os termos no `/search/code`, que exige autenticação, com o fluxo *authorization code* (Figura 2). O `state`, aleatório e de uso único, impede o CSRF no login; o `code` que passa pelo browser só se troca pelo token com o `client_secret`, que nunca sai do servidor. O token também fica no servidor, porque o cookie da sessão não é cifrado. Os 5 URLs entram no início da fila pelo `IndexUrl` da Gateway.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant W as Servidor Web
+    participant GH as GitHub
+    B->>W: GET /github/login
+    W-->>B: redirect para o GitHub (client_id, state)
+    B->>GH: o utilizador autoriza
+    GH-->>B: redirect para /github/callback (code, state)
+    B->>W: GET /github/callback
+    W->>GH: POST access_token (code, client_secret)
+    GH-->>W: token
+    W->>GH: GET /search/code (Bearer token)
+```
+
+*Figura 2: Login OAuth 2.0 e pesquisa de código no GitHub.*
+
+**Análise por IA:** na primeira página de resultados, o OpenRouter (*chat completions*, modelos gratuitos, com reservas no campo `models`) resume em 3 a 5 frases os títulos e as citações dos 10 resultados. A página chega logo, e o `ai.js` pede a análise depois (`POST /ai/analysis`). A rota usa os resultados guardados pela pesquisa, sem outro `Search`, e guarda cada análise até os resultados mudarem, para poupar o limite diário.
+
+**Falhas:** timeouts, recusas e limites de pedidos chegam como `GitHubError` ou `AIError` e aparecem na página como mensagem, nunca como traceback.
 
 ## 4. Distribuição de tarefas
 
@@ -124,9 +149,17 @@ Seguimos a divisão do `CLAUDE.md`. O **Gonçalo Bento** fez o servidor Web Fast
 | W30 | 2 máquinas: painel com falha e recuperação de um barrel | Pass |
 | W31 | 2 máquinas: HTTPS | Pass |
 | W32 | Barrel que volta aparece logo com o tamanho do índice | Pass |
+| W33 | Unitários do GitHub (REST e OAuth) | Pass |
+| W34 | Unitários das rotas do GitHub (login, callback, indexar) | Pass |
+| W35 | OAuth e pesquisa de código com o GitHub verdadeiro | Pass |
+| W36 | Login no GitHub pelo servidor Web | Pass |
+| W37 | Indexar 5 ficheiros do GitHub, de ponta a ponta | Pass |
 | W38 | Um servidor gRPC arrancado duas vezes na mesma porta termina com uma mensagem clara | Pass |
-
-<!-- EMERSON: os testes do GitHub (W33 a W37) entram na tabela entre o W32 e o W38, e os da IA a seguir ao W38. -->
+| W39 | Unitários do pedido à IA | Pass |
+| W40 | Unitários da análise na Web (rota, caches, página) | Pass |
+| W41 | Pedido ao OpenRouter verdadeiro | Pass |
+| W42 | Análise por IA no browser, de ponta a ponta | Pass |
+| W43 | Modelos de reserva com o OpenRouter verdadeiro | Pass |
 
 ## 6. Limitações conhecidas
 
@@ -137,3 +170,5 @@ Seguimos a divisão do `CLAUDE.md`. O **Gonçalo Bento** fez o servidor Web Fast
 - Sem `WEB_SESSION_SECRET`, as sessões perdem-se quando o servidor reinicia.
 - O WebSocket não verifica a origem do browser: as estatísticas são públicas.
 - O uso em telemóvel só foi testado em emulação.
+- As páginas do GitHub trazem também o texto da interface (menus, "Sign in"), que entra no índice.
+- Os modelos de IA gratuitos mudam e têm limites diários; a análise só vê títulos e citações, e pode errar.
