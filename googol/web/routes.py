@@ -8,7 +8,7 @@ numa pool de threads, por isso uma chamada gRPC que demore (ex.: a Gateway à
 espera de um barrel) não bloqueia os pedidos dos outros browsers.
 """
 import os
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 from fastapi import APIRouter, Form, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
@@ -16,6 +16,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from web.github_api import GitHubError
+from web.github_auth import InvalidCallback
 from web.models import GatewayUnavailable
 
 router = APIRouter()
@@ -141,6 +143,77 @@ def backlinks(request: Request, url: str = ""):
         return templates.TemplateResponse(request, "backlinks.html", {"url": url, "error": str(e)},
                                           status_code=503)
     return templates.TemplateResponse(request, "backlinks.html", {"url": url, "backlinks": links})
+
+
+# ----------------------------------------------------------------------------
+# Ligação ao GitHub por OAuth 2.0 (fluxo authorization code)
+#
+# 1. /github/login guarda um state na sessão e manda o browser para o GitHub;
+# 2. o utilizador autoriza no GitHub, que manda o browser para /github/callback
+#    com um code e o mesmo state;
+# 3. o callback confere o state e troca o code por um token, que fica no
+#    servidor (web/github_auth.py), e volta à pesquisa onde o utilizador estava.
+#
+# O redirect_uri é o endereço do callback tal como o browser chega a este
+# servidor (url_for): apanha sozinho o http/https e o IP da máquina. Tem de ser
+# igual ao "Authorization callback URL" registado na OAuth App do GitHub.
+# ----------------------------------------------------------------------------
+
+GITHUB_DISABLED = ("A indexação de ficheiros do GitHub não está configurada neste servidor "
+                   "(faltam GITHUB_CLIENT_ID e GITHUB_CLIENT_SECRET no secrets.env).")
+# Chave da sessão com a pesquisa para onde voltar depois do login
+GITHUB_RETURN_KEY = "github_return_q"
+
+
+def error_page(request, status, message):
+    """A página de erro do Googol com o código HTTP ``status`` e a explicação ``message``."""
+    return templates.TemplateResponse(request, "error.html", {"status": status, "message": message},
+                                      status_code=status)
+
+
+@router.get("/github/login")
+def github_login(request: Request, q: str = ""):
+    """Começa o login no GitHub: guarda a pesquisa ``q`` e redireciona para a página de autorização."""
+    github = request.app.state.github
+    if not github.enabled:
+        return error_page(request, 503, GITHUB_DISABLED)
+    request.session[GITHUB_RETURN_KEY] = q.strip()
+    redirect_uri = str(request.url_for("github_callback"))
+    # 303: o browser segue o redirect com um GET
+    return RedirectResponse(github.login_url(request.session, redirect_uri), status_code=303)
+
+
+@router.get("/github/callback")
+def github_callback(request: Request, code: str = "", state: str = "", iss: str | None = None,
+                    error: str = ""):
+    """O GitHub devolve o browser para aqui depois de o utilizador autorizar (ou recusar).
+
+    - ``error`` (ex.: ``access_denied``): o utilizador recusou, ou o GitHub não
+      concluiu a autorização. Mostra o motivo; não há token;
+    - ``state`` ou ``iss`` errados: o callback não pertence a um login começado
+      neste browser (400). É a proteção contra CSRF;
+    - a troca do ``code`` falhou (GitHub sem responder, ``code`` expirado): 502;
+    - tudo certo: o token fica guardado no servidor e o browser volta à pesquisa.
+    """
+    github = request.app.state.github
+    if not github.enabled:
+        return error_page(request, 503, GITHUB_DISABLED)
+    if error:
+        github.cancel_login(request.session)
+        if error == "access_denied":
+            return error_page(request, 400, "O acesso ao GitHub não foi autorizado.")
+        return error_page(request, 400, f"O GitHub não concluiu a autorização ({error}).")
+    if not code:
+        return error_page(request, 400, "Falta o código de autorização do GitHub.")
+    try:
+        github.finish_login(request.session, code, state, iss, str(request.url_for("github_callback")))
+    except InvalidCallback as e:
+        return error_page(request, 400, str(e))
+    except GitHubError as e:
+        # 502 = o servidor Web funcionou, mas o serviço de que depende (o GitHub) falhou
+        return error_page(request, 502, str(e))
+    q = request.session.pop(GITHUB_RETURN_KEY, "")
+    return RedirectResponse(f"/search?{urlencode({'q': q})}" if q else "/", status_code=303)
 
 
 

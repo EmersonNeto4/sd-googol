@@ -28,7 +28,7 @@ def web_test_config(**extra):
     """
     cfg = {"GATEWAY_HOST": "127.0.0.1", "GATEWAY_PORT": "1", "WEB_PORT": "8000",
            "WEB_RPC_TIMEOUT": "1", "WEB_RETRIES": "1", "WEB_RETRY_WAIT": "0.1",
-           "RECONNECT_BACKOFF": "1"}
+           "RECONNECT_BACKOFF": "1", "GITHUB_HTTP_TIMEOUT": "5"}
     cfg.update(extra)
     return cfg
 

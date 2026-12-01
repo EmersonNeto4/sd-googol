@@ -39,6 +39,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 import config
 from web import routes
+from web.github_auth import GitHubAuth
 from web.models import Gateway
 from web.stats import StatsHub
 
@@ -112,6 +113,7 @@ def create_app(cfg):
         retries = int(config.get(cfg, "WEB_RETRIES"))
         retry_wait = float(config.get(cfg, "WEB_RETRY_WAIT"))
         reconnect_backoff = config.reconnect_backoff(cfg)
+        github_timeout = float(config.get(cfg, "GITHUB_HTTP_TIMEOUT"))
     except ValueError as e:
         sys.exit(f"Erro: valor inválido na configuração do servidor Web: {e}")
 
@@ -139,6 +141,14 @@ def create_app(cfg):
     # Uma só subscrição das estatísticas para todos os browsers (ver web/stats.py).
     # Volta a subscrever de WEB_RETRY_WAIT em WEB_RETRY_WAIT segundos se a Gateway cair.
     app.state.stats = StatsHub(app.state.gateway, retry_wait)
+
+    # Ligação ao GitHub por OAuth 2.0 (web/github_auth.py). Sem a OAuth App no
+    # secrets.env, a integração fica desligada e o resto do servidor funciona igual.
+    app.state.github = GitHubAuth(config.optional(cfg, "GITHUB_CLIENT_ID"),
+                                  config.optional(cfg, "GITHUB_CLIENT_SECRET"), github_timeout)
+    if not app.state.github.enabled:
+        print("Aviso: sem GITHUB_CLIENT_ID e GITHUB_CLIENT_SECRET no secrets.env, "
+              "a indexação de ficheiros do GitHub fica desligada")
 
     # Rotas (controllers) e ficheiros estáticos (o CSS e o JavaScript do painel)
     app.include_router(routes.router)
