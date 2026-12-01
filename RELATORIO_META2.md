@@ -83,11 +83,56 @@ Gateway --stream gRPC SubscribeStats--> thread do StatsHub --fila--> tarefa de e
 
 <!-- ~60 palavras. -->
 
+Seguimos a divisão do `CLAUDE.md`. O **Gonçalo Bento** fez o servidor Web FastAPI (MVC), as páginas, as estatísticas por WebSocket e o HTTPS. O **Emerson Neto** fez a integração com o GitHub (OAuth 2.0 e `/search/code`) e a análise por IA. Os testes em 2 máquinas, este relatório e o README foram feitos em conjunto, e cada um reviu os PRs do outro.
+
 ## 5. Testes
 
 <!-- Tabela: uma linha por teste, # | Teste | Resultado (como no relatório da Meta 1).
      Os detalhes de cada teste (como, resultado esperado, valores medidos) estão em docs/relatorio.md. -->
 
+| # | Teste | Resultado |
+|---|---|---|
+| W1 | Servidor Web arranca e serve a página inicial | Pass |
+| W2 | Servidor Web acessível de outra máquina | Pass |
+| W3 | Arranque sem `secrets.env` | Pass |
+| W4 | Unitários do model (gRPC, retry, mensagens) | Pass |
+| W5 | Unitários da aplicação (rotas, erros, painel) | Pass |
+| W6 | Indexar um URL pela Web | Pass |
+| W7 | Pesquisa 10 a 10, igual à consola | Pass |
+| W8 | Ligações de um resultado, iguais à consola | Pass |
+| W9 | Gateway ou Queue em baixo, vistas da Web | Pass |
+| W10 | Páginas de erro 404, 405, 422 e 500 | Pass |
+| W11 | Entradas inválidas ou maliciosas | Pass |
+| W12 | Unitários das estatísticas e do WebSocket | Pass |
+| W13 | Push só quando há mudanças | Pass |
+| W14 | Painel atualizado no browser, sem recarregar | Pass |
+| W15 | Gateway reinicia: a Web volta a subscrever | Pass |
+| W16 | Servidor termina: subscrição cancelada | Pass |
+| W17 | Página no telemóvel (emulação) | Pass |
+| W18 | HTTPS no servidor Web | Pass |
+| W19 | Certificado válido para os nomes da máquina | Pass |
+| W20 | Página e estatísticas em HTTPS (`wss://`) | Pass |
+| W21 | HTTPS mal configurado | Pass |
+| W22 | Falha longa da Gateway: a Web recupera | Pass |
+| W23 | Testes independentes da configuração da máquina | Pass |
+| W24 | Falha longa da Gateway: a consola recupera | Pass |
+| W25 | Falha longa da Queue: o indexar recupera | Pass |
+| W26 | Instalação numa VM Linux só com o README | Pass |
+| W27 | 2 máquinas: pesquisa e ligações iguais | Pass |
+| W28 | 2 máquinas: indexar pela Web, nos 2 barrels | Pass |
+| W29 | 2 máquinas: barrel novo recupera por gRPC | Pass |
+| W30 | 2 máquinas: painel com falha e recuperação de um barrel | Pass |
+| W31 | 2 máquinas: HTTPS | Pass |
+| W32 | Barrel que volta aparece logo com o tamanho do índice | Pass |
+
+<!-- EMERSON: os testes do GitHub (OAuth, /search/code) e da IA entram aqui, a seguir ao W32. -->
+
 ## 6. Limitações conhecidas
 
 <!-- ~80 palavras. -->
+
+- O certificado do HTTPS é autoassinado: o browser avisa na primeira vez, e o certificado tem de ser gerado na rede onde se usa, porque inclui o IP da máquina.
+- Numa só máquina, o tempo médio de resposta aparece como 0.00 décimas de segundo (2 casas decimais, como na consola).
+- Sem `WEB_SESSION_SECRET`, as sessões perdem-se quando o servidor reinicia.
+- O WebSocket não verifica a origem do browser: as estatísticas são públicas.
+- O uso em telemóvel só foi testado em emulação.
