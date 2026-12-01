@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 import googol_pb2
 import googol_pb2_grpc
 from test_web_models import down_address
-from web.main import app
+from test_web_app import app
 from web.models import Gateway, stats_to_dict
 from web import stats as stats_module
 from web.stats import UNAVAILABLE, StatsHub
@@ -438,4 +438,33 @@ def test_stop_durante_a_subscricao_nao_deixa_o_stream_aberto(gateway):
         assert not hub.thread.is_alive()
         assert wait_until(lambda: servicer.active == 0)
     finally:
+        model.close()
+
+
+def test_erro_ao_abrir_o_stream_na_primeira_volta_nao_mata_a_thread(gateway):
+    # O erro vem do próprio subscribe_stats, antes de haver stream: o self.stream ainda
+    # é None, e cancelá-lo lançava AttributeError, que matava a thread na mesma
+    servicer, _, port = gateway
+    model = Gateway(f"127.0.0.1:{port}", 1, 1, 0)
+    calls = []
+    real_subscribe = model.subscribe_stats
+
+    def failing_once():
+        calls.append(1)
+        if len(calls) == 1:
+            raise ValueError("erro ao abrir o stream")
+        return real_subscribe()
+
+    model.subscribe_stats = failing_once
+    hub = StatsHub(model, RETRY_WAIT)
+    hub.start(None)
+    try:
+        assert wait_until(lambda: hub.latest == UNAVAILABLE)
+        # A thread continua viva e volta a subscrever
+        assert wait_until(lambda: servicer.subscriptions == 1)
+        servicer.messages.put(make_stats("depois"))
+        assert wait_until(lambda: hub.latest != UNAVAILABLE and hub.latest["top"][0]["query"] == "depois")
+        assert hub.thread.is_alive()
+    finally:
+        hub.stop()
         model.close()
