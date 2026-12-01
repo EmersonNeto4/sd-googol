@@ -45,7 +45,8 @@ def barrel_address():
 @pytest.fixture
 def gateway():
     """Uma Gateway sem Queue (não é usada nestes testes) e sem verificações periódicas."""
-    return GatewayServicer(down_address(), frozenset(), rpc_timeout=1, status_interval=NO_STATUS_CHECKS)
+    return GatewayServicer(down_address(), frozenset(), rpc_timeout=1, status_interval=NO_STATUS_CHECKS,
+                           reconnect_backoff=1)
 
 
 def barrel_stats(gateway):
