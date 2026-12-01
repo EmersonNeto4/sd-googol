@@ -13,7 +13,6 @@ Arranque, a partir de ``googol/``::
 
     python barrel.py config/barrel1.env
 """
-from concurrent import futures
 import hashlib
 import json
 import os
@@ -375,9 +374,10 @@ def serve():
         sys.exit(f"Erro: valor inválido na configuração do barrel: {e}")
 
     servicer = BarrelServicer(barrel_id, config.get(cfg, "BARREL_DATA"))
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
+    # config.server: um segundo arranque na mesma porta falha (issue #70)
+    server = config.server(max_workers=10)
     googol_pb2_grpc.add_BarrelServicer_to_server(servicer, server)
-    server.add_insecure_port(f"0.0.0.0:{port}")
+    config.listen(server, port, f"o barrel {barrel_id}")
     server.start()
     print(f"Barrel {barrel_id} a escutar na porta {port}")
 
