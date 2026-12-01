@@ -1,23 +1,31 @@
-"""Testes da ligação ao GitHub pelo servidor Web: ``/github/login`` e ``/github/callback``.
+"""Testes da integração com o GitHub no servidor Web.
+
+``/github/login`` e ``/github/callback`` (ligar ao GitHub por OAuth 2.0) e
+``/github/index`` (indexar 5 ficheiros a partir dos resultados).
 
 Usam o ``TestClient`` do FastAPI, como o ``test_web_app.py``. Nenhum teste fala
-com o GitHub: a troca do ``code`` pelo token (``requests.post`` no
-``github_api``) é substituída por uma função que devolve uma resposta escolhida
-pelo teste. O ``TestClient`` guarda o cookie da sessão entre pedidos, como um browser.
+com o GitHub: a troca do ``code`` pelo token (``requests.post``) e a pesquisa de
+código (``requests.get``) do ``github_api`` são substituídas por funções que
+devolvem respostas escolhidas pelo teste. A Gateway é a falsa do
+``test_web_models.py``. O ``TestClient`` guarda o cookie da sessão entre
+pedidos, como um browser.
 """
 import base64
 import json
 from urllib.parse import parse_qs, urlparse
 
+import grpc
 import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from test_github_api import FakeRequest, FakeResponse
+from test_github_api import FakeRequest, FakeResponse, search_result
 from test_web_app import web_test_config
+from test_web_models import RETRIES, RETRY_WAIT, RPC_TIMEOUT, FakeGateway, start_server
 from web import github_api
 from web.github_auth import SESSION_ID_KEY
 from web.main import create_app
+from web.models import Gateway
 
 CLIENT_ID = "id-da-app"
 SECRET = "segredo-da-app"
@@ -59,7 +67,12 @@ def session_cookie(client):
 
 
 def user_token(client):
-    """O token guardado no servidor para o browser deste cliente."""
+    """O token guardado no servidor para o browser deste cliente.
+
+    Quando a sessão fica vazia, o Starlette apaga o cookie: sem cookie, não há token.
+    """
+    if "session" not in client.cookies:
+        return None
     session_id = session_cookie(client).get(SESSION_ID_KEY)
     return client.app_.state.github._tokens.get(session_id)
 
@@ -191,3 +204,175 @@ def test_novo_login_substitui_o_token_anterior(web):
     assert user_token(web) == "token-novo"
     # O token antigo não fica esquecido no servidor
     assert first_session not in web.app_.state.github._tokens
+
+
+# --- indexar os ficheiros do GitHub a partir dos resultados -----------------
+
+FILES = [f"src/f{i}.py" for i in range(5)]
+FILE_URLS = [f"https://github.com/dono/repo/blob/main/{p}" for p in FILES]
+
+
+class GatewayThatDies(FakeGateway):
+    """Gateway falsa que aceita ``ok`` pedidos de indexação e depois deixa de responder."""
+
+    def __init__(self, ok):
+        super().__init__()
+        self.ok = ok
+
+    def IndexUrl(self, request, context):
+        if len(self.requests) >= self.ok:
+            context.abort(grpc.StatusCode.UNAVAILABLE, "fila em baixo")
+        return super().IndexUrl(request, context)
+
+
+@pytest.fixture
+def gateway(web):
+    """Liga a app do ``web`` a uma Gateway falsa. O teste pode trocá-la com ``use_gateway``."""
+    started = []
+
+    def use_gateway(servicer):
+        server, address = start_server(servicer)
+        started.append(server)
+        web.app_.state.gateway = Gateway(address, RPC_TIMEOUT, RETRIES, RETRY_WAIT)
+        return servicer
+
+    fake = use_gateway(FakeGateway())
+    fake.use = use_gateway
+    yield fake
+    web.app_.state.gateway.close()
+    for server in started:
+        server.stop(grace=None)
+
+
+@pytest.fixture
+def code_search(monkeypatch):
+    """Simula o /search/code do GitHub, com os 5 ficheiros de ``FILES`` por omissão."""
+    fake = FakeRequest(FakeResponse(json_data=search_result(*FILES)))
+    monkeypatch.setattr(github_api.requests, "get", fake)
+    return fake
+
+
+def connect(client):
+    """Faz o login no GitHub (login + callback) para este browser ficar com token."""
+    state = start_login(client)["state"]
+    client.get("/github/callback", params={"code": "c0de", "state": state})
+    assert user_token(client) == TOKEN
+
+
+def indexed(gateway):
+    """URLs que a Gateway falsa recebeu no IndexUrl, pela ordem em que chegaram."""
+    return [r.url for r in gateway.requests if hasattr(r, "url") and not hasattr(r, "terms")]
+
+
+def test_resultados_mostram_o_botao_e_o_aviso_de_autorizacao(web, gateway):
+    page = web.get("/search", params={"q": "grpc"}).text
+    assert 'action="/github/index"' in page
+    assert "pede para autorizar" in page
+
+
+def test_depois_de_ligado_o_aviso_desaparece(web, gateway):
+    connect(web)
+    page = web.get("/search", params={"q": "grpc"}).text
+    assert 'action="/github/index"' in page
+    assert "pede para autorizar" not in page
+
+
+def test_sem_oauth_app_nao_ha_botao():
+    app = create_app(web_test_config())
+    servicer = FakeGateway()
+    server, address = start_server(servicer)
+    app.state.gateway = Gateway(address, RPC_TIMEOUT, RETRIES, RETRY_WAIT)
+    try:
+        page = TestClient(app).get("/search", params={"q": "grpc"}).text
+        assert "/github/index" not in page
+    finally:
+        app.state.gateway.close()
+        server.stop(grace=None)
+
+
+def test_sem_token_vai_primeiro_ao_login(web, code_search):
+    response = web.post("/github/index", data={"q": "grpc servicer"})
+    assert response.status_code == 303
+    assert response.headers["location"] == "/github/login?q=grpc+servicer"
+    assert code_search.calls == []
+
+
+def test_indexa_os_5_ficheiros_pela_ordem_do_github(web, gateway, code_search):
+    connect(web)
+    response = web.post("/github/index", data={"q": "grpc servicer"})
+    assert response.status_code == 303
+    assert response.headers["location"] == "/search?q=grpc+servicer"
+    # A pesquisa no GitHub usou os termos e o token deste browser
+    _, kwargs = code_search.calls[0]
+    assert kwargs["params"]["q"] == "grpc servicer"
+    assert kwargs["headers"]["Authorization"] == f"Bearer {TOKEN}"
+    # Enviados do último para o primeiro: cada um vai para o início da fila,
+    # por isso no fim a fila fica pela ordem de relevância do GitHub
+    assert indexed(gateway) == FILE_URLS[::-1]
+
+
+def test_resultado_aparece_uma_so_vez(web, gateway, code_search):
+    connect(web)
+    web.post("/github/index", data={"q": "grpc"})
+    page = web.get("/search", params={"q": "grpc"}).text
+    assert "5 ficheiro(s) do GitHub enviados para indexar" in page
+    for url in FILE_URLS:
+        assert f'href="{url}"' in page
+    # Recarregar a página não mostra outra vez nem volta a pesquisar no GitHub
+    assert "enviados para indexar" not in web.get("/search", params={"q": "grpc"}).text
+    assert len(code_search.calls) == 1
+
+
+def test_github_sem_resultados(web, gateway, code_search):
+    connect(web)
+    code_search.result = FakeResponse(json_data=search_result())
+    web.post("/github/index", data={"q": "xyzzy"})
+    assert "não encontrou ficheiros" in web.get("/search", params={"q": "xyzzy"}).text
+    assert indexed(gateway) == []
+
+
+def test_token_recusado_esquece_o_token_e_volta_ao_login(web, gateway, code_search):
+    connect(web)
+    code_search.result = FakeResponse(status_code=401, json_data={"message": "Bad credentials"})
+    response = web.post("/github/index", data={"q": "grpc"})
+    assert response.headers["location"] == "/github/login?q=grpc"
+    assert user_token(web) is None
+
+
+def test_limite_de_pedidos_mostra_o_erro_e_mantem_o_token(web, gateway, code_search):
+    connect(web)
+    code_search.result = FakeResponse(status_code=403, json_data={}, headers={"Retry-After": "30"})
+    response = web.post("/github/index", data={"q": "grpc"})
+    assert response.headers["location"] == "/search?q=grpc"
+    assert "Limite de pesquisas" in web.get("/search", params={"q": "grpc"}).text
+    assert user_token(web) == TOKEN
+
+
+def test_gateway_cai_a_meio(web, gateway, code_search):
+    connect(web)
+    dying = gateway.use(GatewayThatDies(ok=2))
+    web.post("/github/index", data={"q": "grpc"})
+    page = web.get("/search", params={"q": "grpc"}).text
+    assert "Só 2 de 5" in page
+    # Entraram os 2 últimos (os primeiros a ser enviados); os outros não foram tentados outra vez
+    assert indexed(dying) == [FILE_URLS[4], FILE_URLS[3]]
+
+
+def test_urls_que_nao_sao_web_nao_sao_enviados(web, gateway, code_search):
+    connect(web)
+    body = search_result("a.py")
+    body["items"].append({"name": "x", "html_url": "javascript:alert(1)"})
+    code_search.result = FakeResponse(json_data=body)
+    web.post("/github/index", data={"q": "grpc"})
+    assert indexed(gateway) == ["https://github.com/dono/repo/blob/main/a.py"]
+
+
+def test_pesquisa_vazia_volta_ao_inicio(web, code_search):
+    response = web.post("/github/index", data={"q": "  "})
+    assert response.headers["location"] == "/"
+    assert code_search.calls == []
+
+
+def test_indexar_sem_oauth_app_configurada():
+    client = TestClient(create_app(web_test_config()), follow_redirects=False)
+    assert client.post("/github/index", data={"q": "grpc"}).status_code == 503

@@ -118,6 +118,22 @@ button {
     justify-content: space-between;
 }
 
+/* Indexar ficheiros do GitHub: o botão e o aviso lado a lado, e passam para baixo num ecrã estreito */
+form.github {
+    flex-wrap: wrap;
+    align-items: center;
+    margin-top: 1.5rem;
+}
+
+form.github .hint {
+    color: #666;
+    font-size: 0.9rem;
+}
+
+.github-result li {
+    overflow-wrap: anywhere;
+}
+
 /* Estatísticas em tempo real */
 .stats {
     margin-top: 2rem;

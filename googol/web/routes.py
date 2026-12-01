@@ -16,7 +16,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from web.github_api import GitHubError
+from web import github_api
+from web.github_api import GitHubAuthError, GitHubError
 from web.github_auth import InvalidCallback
 from web.models import GatewayUnavailable
 
@@ -110,12 +111,14 @@ def search(request: Request, q: str = "", page: int = 1):
     # O page do SearchRequest é um int32 no .proto: um número maior (ex.: page=99999999999
     # escrito no URL) fazia o protobuf lançar ValueError. Fica uma página que não existe.
     page = min(max(page, 1), MAX_PAGE)
+    # O bloco "Indexar ficheiros do GitHub" da página (ver github_context)
+    github = github_context(request)
     try:
         result = request.app.state.gateway.search(q, page - 1)
     except GatewayUnavailable as e:
-        return templates.TemplateResponse(request, "results.html", {"q": q, "error": str(e)},
+        return templates.TemplateResponse(request, "results.html", {"q": q, "error": str(e), **github},
                                           status_code=503)
-    return templates.TemplateResponse(request, "results.html", {"q": q, "search": result})
+    return templates.TemplateResponse(request, "results.html", {"q": q, "search": result, **github})
 
 
 @router.get("/backlinks", response_class=HTMLResponse)
@@ -163,6 +166,23 @@ GITHUB_DISABLED = ("A indexação de ficheiros do GitHub não está configurada 
                    "(faltam GITHUB_CLIENT_ID e GITHUB_CLIENT_SECRET no secrets.env).")
 # Chave da sessão com a pesquisa para onde voltar depois do login
 GITHUB_RETURN_KEY = "github_return_q"
+# Chave da sessão com o resultado do último "Indexar ficheiros do GitHub", mostrado uma vez
+GITHUB_RESULT_KEY = "github_result"
+
+
+def github_context(request):
+    """Variáveis do bloco do GitHub no ``results.html``.
+
+    - ``github_enabled``: há OAuth App configurada (senão o bloco não aparece);
+    - ``github_connected``: este browser já autorizou o acesso ao GitHub;
+    - ``github_result``: o resultado do último pedido de indexação, se houver.
+      Sai da sessão aqui, por isso só aparece uma vez (recarregar a página
+      não o mostra outra vez).
+    """
+    github = request.app.state.github
+    return {"github_enabled": github.enabled,
+            "github_connected": github.token(request.session) is not None,
+            "github_result": request.session.pop(GITHUB_RESULT_KEY, None)}
 
 
 def error_page(request, status, message):
@@ -214,6 +234,76 @@ def github_callback(request: Request, code: str = "", state: str = "", iss: str 
         return error_page(request, 502, str(e))
     q = request.session.pop(GITHUB_RETURN_KEY, "")
     return RedirectResponse(f"/search?{urlencode({'q': q})}" if q else "/", status_code=303)
+
+
+@router.post("/github/index")
+def github_index(request: Request, q: str = Form("")):
+    """Indexa os 5 ficheiros do GitHub que contêm os termos da pesquisa ``q``.
+
+    É o botão do ``results.html``. Pesquisa no GitHub (``/search/code``) e envia
+    os URLs encontrados para o início da fila, pela Gateway, como um URL
+    escrito pelo utilizador.
+
+    - Sem token (o browser ainda não autorizou o acesso, ou o servidor
+      reiniciou): vai primeiro ao login no GitHub, que volta a esta pesquisa;
+    - token recusado pelo GitHub (expirado ou revogado): esquece-o e volta ao login;
+    - noutros casos, guarda o resultado (ou o erro) na sessão e volta à página
+      de resultados, que o mostra (Post/Redirect/Get: recarregar a página não
+      volta a enviar o formulário nem gasta outra pesquisa no GitHub).
+    """
+    q = q.strip()
+    if not q:
+        return RedirectResponse("/", status_code=303)
+    github = request.app.state.github
+    if not github.enabled:
+        return error_page(request, 503, GITHUB_DISABLED)
+    results_page = f"/search?{urlencode({'q': q})}"
+    login_page = f"/github/login?{urlencode({'q': q})}"
+    token = github.token(request.session)
+    if token is None:
+        return RedirectResponse(login_page, status_code=303)
+    try:
+        urls = github_api.search_code(q.split(), token, github.timeout)
+    except GitHubAuthError:
+        github.forget(request.session)
+        return RedirectResponse(login_page, status_code=303)
+    except GitHubError as e:
+        request.session[GITHUB_RESULT_KEY] = {"error": str(e), "urls": []}
+        return RedirectResponse(results_page, status_code=303)
+    request.session[GITHUB_RESULT_KEY] = send_to_index(request.app.state.gateway, urls)
+    return RedirectResponse(results_page, status_code=303)
+
+
+def send_to_index(gateway, urls):
+    """Envia os ``urls`` do GitHub para a fila pela Gateway e descreve o resultado para a página.
+
+    O ``IndexUrl`` põe cada URL à frente de todos, por isso são enviados do
+    último para o primeiro: no fim, a fila fica pela ordem de relevância do
+    GitHub. Se a Gateway deixar de responder a meio, os restantes já não são
+    tentados (cada um esperava as tentativas todas), e a mensagem diz quantos
+    entraram. Repetir o pedido não faz mal: um URL que já está na fila passa
+    só outra vez para o início.
+
+    Cada URL passa pelo ``clean_web_url``, como o que o utilizador escreve: a
+    página mostra-os como links, e só endereços ``http``/``https`` são seguros.
+
+    :return: ``dict`` com ``message`` ou ``error`` e a lista ``urls`` enviada.
+    """
+    urls = [clean for clean in map(clean_web_url, urls) if clean]
+    if not urls:
+        return {"message": "O GitHub não encontrou ficheiros com estes termos.", "urls": []}
+    sent = []
+    for url in reversed(urls):
+        try:
+            gateway.index_url(url)
+        except GatewayUnavailable as e:
+            return {"error": f"Só {len(sent)} de {len(urls)} ficheiro(s) do GitHub foram enviados "
+                             f"para indexar. {e}",
+                    "urls": sent[::-1]}
+        sent.append(url)
+    return {"message": f"{len(urls)} ficheiro(s) do GitHub enviados para indexar. "
+                       "Aparecem nas pesquisas depois de os downloaders os processarem.",
+            "urls": urls}
 
 
 
