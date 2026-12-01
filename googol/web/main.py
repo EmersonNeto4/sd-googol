@@ -7,9 +7,14 @@ Organização MVC do servidor Web (pasta ``web/``):
 - **controllers** (``routes.py``): as rotas, que recebem o pedido do browser,
   chamam o model e escolhem a view.
 
-Este módulo só junta as peças: lê a configuração, cria a ligação à Gateway
-(uma para todo o servidor, em ``app.state``), ativa as sessões e regista as
-rotas e os ficheiros estáticos (CSS e JavaScript).
+Este módulo só junta as peças, na ``create_app(cfg)``: cria a ligação à
+Gateway (uma para todo o servidor, em ``app.state``), ativa as sessões e
+regista as rotas e os ficheiros estáticos (CSS e JavaScript). A configuração
+só é lida no arranque (``python -m web.main``): importar este módulo não lê
+nada, por isso os testes criam a app com a sua própria configuração.
+
+O servidor usa HTTP, ou HTTPS se ``WEB_SSL_CERTFILE`` e ``WEB_SSL_KEYFILE``
+estiverem preenchidas no ``secrets.env`` (ver ``ssl_options``).
 
 Arranque, a partir de ``googol/``::
 
@@ -39,24 +44,42 @@ from web.stats import StatsHub
 
 # Pasta deste ficheiro: os caminhos não dependem da pasta onde o servidor é arrancado
 WEB_DIR = os.path.dirname(os.path.abspath(__file__))
+# Pasta googol/: os caminhos relativos da configuração contam a partir daqui
+GOOGOL_DIR = os.path.dirname(WEB_DIR)
 
-cfg = config.load_config()
-try:
-    PORT = int(config.get(cfg, "WEB_PORT"))
-    RPC_TIMEOUT = float(config.get(cfg, "WEB_RPC_TIMEOUT"))
-    RETRIES = int(config.get(cfg, "WEB_RETRIES"))
-    RETRY_WAIT = float(config.get(cfg, "WEB_RETRY_WAIT"))
-    RECONNECT_BACKOFF = float(config.get(cfg, "WEB_RECONNECT_BACKOFF"))
-except ValueError as e:
-    sys.exit(f"Erro: valor inválido na configuração do servidor Web: {e}")
 
-# O cookie da sessão é assinado com este segredo, para o browser não o poder alterar.
-# Sem segredo configurado, gera-se um aleatório: tudo funciona, mas as sessões
-# perdem-se quando o servidor reinicia (ver secrets.env.example).
-session_secret = config.optional(cfg, "WEB_SESSION_SECRET")
-if session_secret is None:
-    print("Aviso: sem WEB_SESSION_SECRET no secrets.env, as sessões perdem-se ao reiniciar")
-    session_secret = secrets.token_urlsafe(32)
+def ssl_options(cfg):
+    """Opções de HTTPS para o ``uvicorn.run``, a partir da configuração.
+
+    O HTTPS é o HTTP dentro de uma ligação TLS: o tráfego vai cifrado e o
+    servidor prova quem é com um certificado. O uvicorn trata do TLS; só
+    precisa dos ficheiros do certificado e da chave privada.
+
+    - ``WEB_SSL_CERTFILE`` e ``WEB_SSL_KEYFILE`` vazias: devolve ``{}`` (HTTP);
+    - as duas preenchidas, com ficheiros que existem: devolve as opções do uvicorn;
+    - só uma preenchida, ou um ficheiro que não existe: termina com uma mensagem
+      clara, em vez de um erro do uvicorn difícil de perceber.
+
+    As chaves ficam no ``secrets.env``, que é de cada máquina e não vai para o
+    Git: o certificado também é de cada máquina. Um caminho relativo conta a
+    partir da pasta ``googol/``, e não da pasta de onde se arranca (o pytest,
+    por exemplo, corre a partir da raiz do projeto).
+    """
+    certfile = config.optional(cfg, "WEB_SSL_CERTFILE")
+    keyfile = config.optional(cfg, "WEB_SSL_KEYFILE")
+    if certfile is None and keyfile is None:
+        return {}
+    if certfile is None or keyfile is None:
+        sys.exit("Erro: para HTTPS, preencher WEB_SSL_CERTFILE e WEB_SSL_KEYFILE "
+                 "(ou deixar as duas vazias, para HTTP)")
+    # os.path.join com um caminho absoluto devolve-o tal como está
+    certfile = os.path.join(GOOGOL_DIR, certfile)
+    keyfile = os.path.join(GOOGOL_DIR, keyfile)
+    for key, path in (("WEB_SSL_CERTFILE", certfile), ("WEB_SSL_KEYFILE", keyfile)):
+        if not os.path.isfile(path):
+            sys.exit(f"Erro: {key} aponta para '{path}', que não existe")
+    return {"ssl_certfile": certfile, "ssl_keyfile": keyfile}
+
 
 @asynccontextmanager
 async def lifespan(app):
@@ -76,30 +99,67 @@ async def lifespan(app):
     app.state.gateway.close()
 
 
-app = FastAPI(title="Googol", lifespan=lifespan)
+def create_app(cfg):
+    """Cria a aplicação FastAPI a partir de uma configuração já lida (um dict).
 
-# Sessão por browser (ficha 4): guarda, por exemplo, o state e o token do OAuth do GitHub
-app.add_middleware(SessionMiddleware, secret_key=session_secret)
+    No arranque, a configuração vem do ``config.load_config()`` (``googol.env``,
+    ``secrets.env`` e variáveis de ambiente); nos testes, de um dict próprio.
+    Um valor inválido termina com uma mensagem clara, como nos outros
+    componentes.
+    """
+    try:
+        rpc_timeout = float(config.get(cfg, "WEB_RPC_TIMEOUT"))
+        retries = int(config.get(cfg, "WEB_RETRIES"))
+        retry_wait = float(config.get(cfg, "WEB_RETRY_WAIT"))
+        reconnect_backoff = float(config.get(cfg, "WEB_RECONNECT_BACKOFF"))
+    except ValueError as e:
+        sys.exit(f"Erro: valor inválido na configuração do servidor Web: {e}")
 
-# Âmbito de aplicação (ficha 4): uma só ligação à Gateway, partilhada por todos os pedidos
-app.state.gateway = Gateway(config.address(cfg, "gateway"), RPC_TIMEOUT, RETRIES, RETRY_WAIT,
-                            RECONNECT_BACKOFF)
+    app = FastAPI(title="Googol", lifespan=lifespan)
+    # Guardadas para o arranque as dar ao uvicorn ({} = HTTP)
+    app.state.ssl_options = ssl_options(cfg)
 
-# Uma só subscrição das estatísticas para todos os browsers (ver web/stats.py).
-# Volta a subscrever de WEB_RETRY_WAIT em WEB_RETRY_WAIT segundos se a Gateway cair.
-app.state.stats = StatsHub(app.state.gateway, RETRY_WAIT)
+    # O cookie da sessão é assinado com este segredo, para o browser não o poder alterar.
+    # Sem segredo configurado, gera-se um aleatório: tudo funciona, mas as sessões
+    # perdem-se quando o servidor reinicia (ver secrets.env.example).
+    session_secret = config.optional(cfg, "WEB_SESSION_SECRET")
+    if session_secret is None:
+        print("Aviso: sem WEB_SESSION_SECRET no secrets.env, as sessões perdem-se ao reiniciar")
+        session_secret = secrets.token_urlsafe(32)
 
-# Rotas (controllers) e ficheiros estáticos (o CSS e, mais tarde, o JavaScript do WebSocket)
-app.include_router(routes.router)
-app.mount("/static", StaticFiles(directory=os.path.join(WEB_DIR, "static")), name="static")
+    # Sessão por browser (ficha 4): guarda, por exemplo, o state do OAuth do GitHub.
+    # Com HTTPS, o cookie leva a marca Secure (https_only): o browser nunca o envia sem cifra.
+    app.add_middleware(SessionMiddleware, secret_key=session_secret,
+                       https_only=bool(app.state.ssl_options))
 
-# Páginas de erro do Googol em vez das respostas em JSON do FastAPI (handlers no routes.py)
-app.add_exception_handler(StarletteHTTPException, routes.http_error)
-app.add_exception_handler(RequestValidationError, routes.validation_error)
-app.add_exception_handler(Exception, routes.unexpected_error)
+    # Âmbito de aplicação (ficha 4): uma só ligação à Gateway, partilhada por todos os pedidos
+    app.state.gateway = Gateway(config.address(cfg, "gateway"), rpc_timeout, retries, retry_wait,
+                                reconnect_backoff)
+
+    # Uma só subscrição das estatísticas para todos os browsers (ver web/stats.py).
+    # Volta a subscrever de WEB_RETRY_WAIT em WEB_RETRY_WAIT segundos se a Gateway cair.
+    app.state.stats = StatsHub(app.state.gateway, retry_wait)
+
+    # Rotas (controllers) e ficheiros estáticos (o CSS e o JavaScript do painel)
+    app.include_router(routes.router)
+    app.mount("/static", StaticFiles(directory=os.path.join(WEB_DIR, "static")), name="static")
+
+    # Páginas de erro do Googol em vez das respostas em JSON do FastAPI (handlers no routes.py)
+    app.add_exception_handler(StarletteHTTPException, routes.http_error)
+    app.add_exception_handler(RequestValidationError, routes.validation_error)
+    app.add_exception_handler(Exception, routes.unexpected_error)
+    return app
 
 
 if __name__ == "__main__":
-    print(f"Servidor Web a escutar na porta {PORT}")
-    # Bind a 0.0.0.0: aceita ligações de outras máquinas (o browser da defesa, um telemóvel)
-    uvicorn.run(app, host="0.0.0.0", port=PORT)
+    cfg = config.load_config()
+    try:
+        port = int(config.get(cfg, "WEB_PORT"))
+    except ValueError as e:
+        sys.exit(f"Erro: valor inválido na configuração do servidor Web: {e}")
+    app = create_app(cfg)
+    protocol = "https" if app.state.ssl_options else "http"
+    print(f"Servidor Web a escutar na porta {port} ({protocol})")
+    # Bind a 0.0.0.0: aceita ligações de outras máquinas (o browser da defesa, um telemóvel).
+    # Com as opções de HTTPS, o uvicorn fala HTTPS (e os WebSockets passam a wss://).
+    uvicorn.run(app, host="0.0.0.0", port=port, **app.state.ssl_options)
