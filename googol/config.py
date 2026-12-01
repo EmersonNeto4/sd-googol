@@ -20,6 +20,7 @@ desativadas as funcionalidades que precisam dos segredos.
 import os
 import sys
 
+import grpc
 from dotenv import dotenv_values
 
 CONFIG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config")
@@ -83,3 +84,31 @@ def address(config, service):
     """
     prefix = service.upper()
     return f"{get(config, prefix + '_HOST')}:{get(config, prefix + '_PORT')}"
+
+
+def reconnect_backoff(config):
+    """Espera máxima, em segundos, entre tentativas de voltar a ligar a um serviço (``RECONNECT_BACKOFF``).
+
+    Termina com uma mensagem clara se o valor não for um número.
+    """
+    try:
+        return float(get(config, "RECONNECT_BACKOFF"))
+    except ValueError:
+        sys.exit("Erro: valor inválido na configuração: RECONNECT_BACKOFF tem de ser um número de segundos")
+
+
+def channel(address, backoff):
+    """Canal gRPC para ``address``, que volta a ligar depressa depois de uma falha longa.
+
+    Quando não consegue ligar, um canal gRPC volta a tentar com espera
+    exponencial, que por omissão chega aos 120 s; enquanto espera, os pedidos
+    falham logo, mesmo com o serviço de volta. Medido no servidor Web (teste
+    W22): com a Gateway em baixo 4 minutos, só voltava a falar com ela 63 s
+    depois de ela voltar; com este limite, 5 s. Todos os componentes criam os
+    canais que ficam abertos muito tempo com esta função, para a opção estar
+    num só sítio (issue #66).
+
+    :param address: ``host:port`` do serviço.
+    :param backoff: espera máxima entre tentativas, em segundos (``reconnect_backoff``).
+    """
+    return grpc.insecure_channel(address, options=[("grpc.max_reconnect_backoff_ms", int(backoff * 1000))])
