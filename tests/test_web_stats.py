@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 import googol_pb2
 import googol_pb2_grpc
 from test_web_models import down_address
-from web.main import app
+from test_web_app import app
 from web.models import Gateway, stats_to_dict
 from web import stats as stats_module
 from web.stats import UNAVAILABLE, StatsHub
