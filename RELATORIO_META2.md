@@ -136,3 +136,4 @@ Seguimos a divisão do `CLAUDE.md`. O **Gonçalo Bento** fez o servidor Web Fast
 - Sem `WEB_SESSION_SECRET`, as sessões perdem-se quando o servidor reinicia.
 - O WebSocket não verifica a origem do browser: as estatísticas são públicas.
 - O uso em telemóvel só foi testado em emulação.
+- Em Linux, dois servidores gRPC (Gateway, barrel ou Queue) podem arrancar na mesma porta sem erro (`SO_REUSEPORT`), e os pedidos ficam divididos entre os dois (issue #70).
