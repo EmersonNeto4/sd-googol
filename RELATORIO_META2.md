@@ -124,8 +124,9 @@ Seguimos a divisão do `CLAUDE.md`. O **Gonçalo Bento** fez o servidor Web Fast
 | W30 | 2 máquinas: painel com falha e recuperação de um barrel | Pass |
 | W31 | 2 máquinas: HTTPS | Pass |
 | W32 | Barrel que volta aparece logo com o tamanho do índice | Pass |
+| W38 | Um servidor gRPC arrancado duas vezes na mesma porta termina com uma mensagem clara | Pass |
 
-<!-- EMERSON: os testes do GitHub (OAuth, /search/code) e da IA entram aqui, a seguir ao W32. -->
+<!-- EMERSON: os testes do GitHub (W33 a W37) entram na tabela entre o W32 e o W38, e os da IA a seguir ao W38. -->
 
 ## 6. Limitações conhecidas
 
@@ -136,4 +137,3 @@ Seguimos a divisão do `CLAUDE.md`. O **Gonçalo Bento** fez o servidor Web Fast
 - Sem `WEB_SESSION_SECRET`, as sessões perdem-se quando o servidor reinicia.
 - O WebSocket não verifica a origem do browser: as estatísticas são públicas.
 - O uso em telemóvel só foi testado em emulação.
-- Em Linux, dois servidores gRPC (Gateway, barrel ou Queue) podem arrancar na mesma porta sem erro (`SO_REUSEPORT`), e os pedidos ficam divididos entre os dois (issue #70).
