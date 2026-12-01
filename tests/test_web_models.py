@@ -162,7 +162,11 @@ def test_desiste_ao_fim_das_tentativas(gateway, fake):
 
 
 def test_gateway_em_baixo_da_erro_tratado():
-    model = Gateway(down_address(), RPC_TIMEOUT, RETRIES, RETRY_WAIT)
+    # Timeout maior do que o RPC_TIMEOUT: no Windows, ligar a uma porta fechada demora
+    # cerca de 2 s (o sistema repete a tentativa antes de desistir). Com 1 s, o pedido
+    # acabava em DEADLINE_EXCEEDED ("não respondeu a tempo") antes de ver a recusa. No
+    # macOS e no Linux a recusa é imediata, por isso o teste não fica mais lento.
+    model = Gateway(down_address(), 10, RETRIES, RETRY_WAIT)
     try:
         with pytest.raises(GatewayUnavailable) as error:
             model.search("coimbra")
