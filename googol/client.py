@@ -193,7 +193,8 @@ def watch_stats(gateway):
 
 def run():
     """Liga-se à Gateway e mostra o menu até o utilizador sair."""
-    channel = grpc.insecure_channel(config.address(cfg, "gateway"))
+    # Volta a ligar depressa depois de uma falha longa da Gateway (ver config.channel, issue #66)
+    channel = config.channel(config.address(cfg, "gateway"), config.reconnect_backoff(cfg))
     gateway = googol_pb2_grpc.GatewayStub(channel)
 
     try:
