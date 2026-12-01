@@ -23,6 +23,7 @@ googol/
     ├── stats.py          #   estatísticas em tempo real: uma subscrição à Gateway reenviada por WebSocket
     ├── templates/        #   VIEWS: o HTML, em templates Jinja2 (base.html é o esqueleto comum)
     ├── static/           #   style.css e stats.js (o painel das estatísticas no browser)
+    ├── github_auth.py    #   MODEL: a OAuth App do GitHub e os tokens de quem autorizou (guardados no servidor)
     └── github_api.py     #   integração REST com o GitHub: OAuth 2.0 e pesquisa de código
 ```
 
