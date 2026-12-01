@@ -53,6 +53,8 @@ Toda a configuração está em `googol/config/`, em ficheiros `.env` (uma `CHAVE
 
 Para correr em **várias máquinas**, mudar `GATEWAY_HOST` e `QUEUE_HOST` em `googol.env` para o IP da máquina onde cada um corre. Em cada `barrelN.env`, `BARREL_HOST` é o IP da máquina desse barrel. Os servidores fazem sempre bind a `0.0.0.0`. Na máquina do servidor Web, `GATEWAY_HOST` é o IP da máquina da Gateway.
 
+Depois de um serviço estar em baixo, os componentes voltam a ligar-se a ele sozinhos. A chave `RECONNECT_BACKOFF` do `googol.env` é a espera máxima, em segundos, entre tentativas: sem ela, o gRPC chega a esperar 120 s, e um componente podia ficar cerca de 1 minuto sem dar pelo regresso do serviço.
+
 Qualquer valor pode ser substituído só para uma execução, com uma variável de ambiente com o mesmo nome:
 
 ```bash

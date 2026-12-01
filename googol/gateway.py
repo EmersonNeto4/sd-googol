@@ -29,16 +29,19 @@ import parsing
 class GatewayServicer(googol_pb2_grpc.GatewayServicer):
     """Implementação do serviço ``Gateway`` do ``googol.proto``."""
 
-    def __init__(self, queue_address, stopwords, rpc_timeout, status_interval):
+    def __init__(self, queue_address, stopwords, rpc_timeout, status_interval, reconnect_backoff):
         """Prepara a Gateway.
 
         :param rpc_timeout: segundos até desistir de um pedido a um barrel ou à fila.
         :param status_interval: segundos entre verificações dos barrels.
+        :param reconnect_backoff: espera máxima, em segundos, entre tentativas de
+            voltar a ligar à Queue depois de uma falha (ver ``config.channel``).
         """
         self.stopwords = stopwords
         self.rpc_timeout = rpc_timeout
         self.status_interval = status_interval
-        self.queue = googol_pb2_grpc.UrlQueueStub(grpc.insecure_channel(queue_address))
+        # Volta a ligar depressa depois de uma falha longa da Queue (ver config.channel, issue #66)
+        self.queue = googol_pb2_grpc.UrlQueueStub(config.channel(queue_address, reconnect_backoff))
         # id do barrel -> {"address", "ready", "stub", "index_size"}
         self.barrels = {}
         # pesquisa -> número de vezes que foi feita (para o top 10)
@@ -276,7 +279,8 @@ def serve():
     # estiver aberto (como o takeNext bloqueante na ficha 3): com poucas threads,
     # alguns clientes subscritos chegavam para a Gateway deixar de responder.
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=20))
-    servicer = GatewayServicer(config.address(cfg, "queue"), stopwords, rpc_timeout, status_interval)
+    servicer = GatewayServicer(config.address(cfg, "queue"), stopwords, rpc_timeout, status_interval,
+                               config.reconnect_backoff(cfg))
     googol_pb2_grpc.add_GatewayServicer_to_server(servicer, server)
     server.add_insecure_port(f"0.0.0.0:{port}")
     server.start()

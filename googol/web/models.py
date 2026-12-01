@@ -16,6 +16,7 @@ from dataclasses import dataclass
 import grpc
 from google.protobuf import empty_pb2
 
+import config
 import googol_pb2
 import googol_pb2_grpc
 
@@ -117,17 +118,10 @@ class Gateway:
         :param retries: número de tentativas antes de desistir.
         :param retry_wait: segundos de espera entre tentativas.
         :param reconnect_backoff: espera máxima, em segundos, entre tentativas
-            de voltar a ligar à Gateway (ver abaixo).
+            de voltar a ligar à Gateway (ver ``config.channel``).
         """
-        # Quando não consegue ligar, o canal gRPC volta a tentar com espera
-        # exponencial, que por omissão chega aos 120 s; enquanto espera, os
-        # pedidos falham logo, mesmo com a Gateway de volta. Com a Gateway em
-        # baixo 4 minutos, o servidor Web só recuperava cerca de 1 minuto depois
-        # de ela voltar (apontado pelo Emerson na revisão do #62, e medido).
-        # Este limite faz o canal tentar pelo menos de reconnect_backoff em
-        # reconnect_backoff segundos.
-        self.channel = grpc.insecure_channel(
-            address, options=[("grpc.max_reconnect_backoff_ms", int(reconnect_backoff * 1000))])
+        # Volta a ligar depressa depois de uma falha longa da Gateway (ver config.channel)
+        self.channel = config.channel(address, reconnect_backoff)
         self.stub = googol_pb2_grpc.GatewayStub(self.channel)
         self.rpc_timeout = rpc_timeout
         self.retries = retries
