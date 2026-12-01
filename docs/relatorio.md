@@ -192,7 +192,7 @@ flowchart LR
 
 | Parte | Onde | O que faz |
 |---|---|---|
-| Model | `models.py`, `github_auth.py`, `github_api.py` | Classe `Gateway` (`models.py`): o único sítio que usa o gRPC. Métodos `index_url`, `search` e `backlinks`, com retry. A dataclass `SearchPage` leva ao template uma página de resultados já com o número de páginas. Classe `GitHubAuth` (`github_auth.py`): a OAuth App e os tokens de quem autorizou o acesso ao GitHub. `github_api.py`: os pedidos REST ao GitHub (secção 3) |
+| Model | `models.py`, `github_auth.py`, `github_api.py`, `ai_analysis.py`, `ai_api.py` | Classe `Gateway` (`models.py`): o único sítio que usa o gRPC. Métodos `index_url`, `search` e `backlinks`, com retry. A dataclass `SearchPage` leva ao template uma página de resultados já com o número de páginas. Classe `GitHubAuth` (`github_auth.py`): a OAuth App e os tokens de quem autorizou o acesso ao GitHub. `github_api.py`: os pedidos REST ao GitHub (secção 3.1). Classe `AIAnalyst` (`ai_analysis.py`): o serviço de IA configurado e as caches dos resultados e das análises. `ai_api.py`: os pedidos REST à IA (secção 3.2) |
 | Views | `templates/` | HTML em templates Jinja2, separado do Python. O `base.html` é o esqueleto comum (cabeçalho, rodapé, CSS); cada página estende-o |
 | Controllers | `routes.py` | As rotas: recebem o pedido do browser, chamam o model e escolhem a view |
 
@@ -204,12 +204,13 @@ O `main.py` junta as peças: lê a configuração, cria a ligação à Gateway, 
 |---|---|---|
 | `GET /` | `index.html` | Página inicial, com o formulário "Indexar um URL" |
 | `POST /index-url` | `index.html` | Valida o URL (só `http://` e `https://`) e chama `IndexUrl`: o URL entra no início da fila. Mostra a confirmação ou o erro (400 se o URL é inválido, 503 se a Gateway ou a fila não respondem), com o URL ainda na caixa |
-| `GET /search?q=...&page=N` | `results.html` | Chama `Search`: 10 resultados, ordenados pelas ligações recebidas, com título (link), URL, citação e número de ligações; "página X de Y", anterior e seguinte. A página no URL começa em 1 |
+| `GET /search?q=...&page=N` | `results.html` | Chama `Search`: 10 resultados, ordenados pelas ligações recebidas, com título (link), URL, citação e número de ligações; "página X de Y", anterior e seguinte. A página no URL começa em 1. Na primeira página, guarda os resultados para a análise por IA e mostra a caixa onde ela aparece |
 | `GET /backlinks?url=...` | `backlinks.html` | Chama `GetBacklinks`: as páginas que apontam para o URL. É a opção associada a cada resultado (o link "ver páginas") |
 | WebSocket `/ws/stats` | painel do `index.html` + `static/stats.js` | Estatísticas em tempo real (secção 2): o browser recebe uma mensagem JSON sempre que algo muda |
 | `GET /github/login?q=...` | (redirect) | Começa o login OAuth 2.0 no GitHub: guarda o `state` e a pesquisa na sessão e redireciona para o GitHub (secção 3) |
 | `GET /github/callback` | `error.html` se falhar | O GitHub volta aqui com o `code`: confere o `state` e o `iss`, troca o `code` pelo token e volta à pesquisa. 400 para um callback inválido, 502 se o GitHub falhar |
 | `POST /github/index` | (redirect para `results.html`) | O botão "Indexar 5 ficheiros do GitHub" dos resultados: pesquisa no GitHub e envia os URLs para a fila pela Gateway. Sem token, vai primeiro ao login |
+| `POST /ai/analysis` (JSON) | (JSON para o `static/ai.js`) | A análise por IA dos resultados de uma pesquisa já mostrada: `{"text": ...}`, ou `{"error": ...}` com 400 (pesquisa que não foi mostrada), 502 (a IA falhou) ou 503 (sem chave) (secção 3.2) |
 | erros 404, 405, 422, 500 | `error.html` | *Exception handlers* no `routes.py`, registados no `main.py`: uma página do Googol em vez do JSON do FastAPI ou de um traceback |
 
 A caixa de pesquisa está no `base.html`, por isso aparece em todas as páginas. As páginas são montadas no servidor e os parâmetros vão no URL (GET): os links das páginas seguinte e anterior são links normais, que funcionam no telemóvel e podem ser guardados. Os termos e os URLs vão nos links com o filtro `urlencode`, para um `&` não partir o URL.
@@ -309,7 +310,44 @@ Os URLs entram na fila pelo `IndexUrl` da Gateway (o servidor Web nunca fala com
 
 ### 3.2 Análise por IA
 
-<!-- Emerson (#52): OpenRouter, a fazer. -->
+Na primeira página de resultados, uma caixa mostra uma análise curta (3 a 5 frases, em português europeu) do que os resultados dizem sobre os termos pesquisados, gerada por um modelo de IA a partir dos títulos e das citações dos 10 resultados. Usamos o OpenRouter, com modelos gratuitos (`:free`), pela API REST de *chat completions*.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant W as Servidor Web
+    participant G as Gateway
+    participant AI as OpenRouter
+    B->>W: GET /search?q=termos
+    W->>G: Search (gRPC)
+    G-->>W: 10 resultados
+    Note over W: guarda o título e a citação dos 10
+    W-->>B: página de resultados, com a caixa vazia
+    B->>W: POST /ai/analysis {"q": "termos"} (ai.js)
+    W->>AI: POST /chat/completions (modelos, mensagens, Bearer chave)
+    AI-->>W: choices[0].message.content
+    Note over W: guarda a análise
+    W-->>B: {"text": "..."}
+```
+
+**O pedido à IA** (`ai_api.py`): um `POST` com o JSON `{"model", "messages", "temperature"}` e a chave em `Authorization: Bearer`. As mensagens são duas: `system`, com as instruções (português europeu, 3 a 5 frases, texto simples sem markdown, sem inventar o que não está nos resultados), e `user`, com os termos e a lista "N. título: citação". O texto vem em `choices[0].message.content`. O formato é o mesmo na OpenAI e no endpoint compatível do Ollama: trocar de fornecedor é mudar `AI_API_URL`, `AI_MODEL` e a chave, sem mexer no código. Só se enviam os títulos e as citações, que já são públicos e curtos: o prompt fica pequeno e a resposta rápida (2 a 5 s nos testes).
+
+**Porque é que a análise é pedida depois da página:** o modelo demora alguns segundos, e a página de resultados não deve ficar à espera dele. A rota `/search` responde logo, com a caixa vazia; o `static/ai.js` faz um só `fetch` ao `POST /ai/analysis` quando a página carrega e mostra o texto quando chega ("A gerar a análise..." enquanto espera). Não é *polling*: é um pedido por página. O texto é posto com `textContent`, nunca com `innerHTML`, porque vem de um modelo que pode devolver qualquer coisa, até HTML. Os termos chegam ao JavaScript num atributo `data-q`, escapado pelo Jinja2, e não escritos dentro de um `<script>`. Sem JavaScript, um `<noscript>` explica que a análise precisa dele.
+
+**Duas caches no servidor** (`AIAnalyst`, em `app.state.ai`, com um lock, como os tokens do GitHub):
+
+- **os resultados**: a rota `/search` guarda o título e a citação dos resultados da primeira página. A análise usa-os, em vez de pedir outra vez o `Search` à Gateway, que contava a pesquisa duas vezes no top 10. Também é o que limita o uso da nossa chave: o `POST /ai/analysis` só analisa pesquisas cuja primeira página o servidor mostrou (outra dá 400, sem pedido à IA);
+- **as análises**: os modelos gratuitos têm um limite de cerca de 50 pedidos por dia. Recarregar a página, ou repetir a pesquisa noutro browser, devolve a análise guardada. Os erros não ficam guardados, por isso a tentativa seguinte volta a pedir.
+
+A chave das caches são os termos sem espaços a mais e em minúsculas, como a pesquisa da Gateway. Cada cache guarda no máximo 100 pesquisas e tira a usada há mais tempo. O lock não fica preso durante o pedido à IA, para as análises de outras pesquisas não esperarem por ela; o custo é que dois pedidos da mesma pesquisa ao mesmo tempo podem gerar dois pedidos à IA.
+
+**Porque é que a rota é `POST` com JSON:** o browser não deixa outro site enviar um `POST` com `Content-Type: application/json` sem autorização do nosso servidor (CORS), que nunca a dá. Com um `GET`, um `<img src="/ai/analysis?q=...">` noutro site gastava os nossos pedidos diários a partir dos browsers de quem o visitasse.
+
+**Modelos de reserva:** os modelos gratuitos vão e vêm, e ficam muitas vezes sem pedidos livres. No teste real, o primeiro modelo escolhido estava quase em baixo (16,7% de uptime) e outro respondia 429, com o pool gratuito do fornecedor cheio. Por isso, `AI_MODEL` aceita vários modelos separados por vírgulas: o primeiro vai no campo `model` e os outros no campo `models` do OpenRouter, que os tenta por ordem quando o anterior falha, no mesmo pedido. O campo `model` da resposta diz que modelo respondeu, e fica no log quando foi uma reserva.
+
+**Falhas:** todas as falhas chegam à rota como `AIError`, com uma mensagem para o utilizador, que a página mostra a vermelho na caixa; o resto da página não é afetado. Casos tratados: timeout (`AI_HTTP_TIMEOUT`), falha de rede, resposta que não é JSON, chave recusada (401), sem créditos (402), limite de pedidos (429), erro do fornecedor dentro de uma resposta com HTTP 200 (campo `error`), resposta sem texto. A rota responde 502, porque o servidor Web funcionou mas o serviço de que depende falhou; o detalhe fica no log. Sem `OPENROUTER_API_KEY`, a caixa não aparece, a rota responde 503 e o servidor avisa no arranque.
+
+**Limitações:** a análise só vê os títulos e as citações (as primeiras palavras de cada página), não o texto todo; e um modelo pode, ainda assim, inventar, por isso a caixa avisa "Pode conter erros". As caches ficam em memória e perdem-se quando o servidor Web reinicia.
 
 ## 4. Distribuição de tarefas
 
@@ -363,3 +401,8 @@ Os testes, o relatório e o README são feitos em conjunto.
 | W36 | Login no GitHub pelo servidor Web | Servidor Web verdadeiro com a OAuth App; abrir `/github/login?q=grpc+servicer` no browser | Volta a `/search?q=grpc+servicer` com o token guardado | Pass (01/12): no log, o callback recebe `code`, `state` e `iss=https://github.com/login/oauth` e responde 303 para a pesquisa |
 | W37 | Indexar 5 ficheiros do GitHub pela Web, de ponta a ponta | Queue, Gateway, 1 barrel, 1 downloader e servidor Web verdadeiros; pesquisar `grpc servicer` (sem resultados no Googol) e carregar no botão (login no GitHub da primeira vez) | Os 5 URLs entram no início da fila; a mesma pesquisa passa a mostrar os ficheiros | Pass (01/12): "5 ficheiro(s) do GitHub enviados para indexar"; a Queue regista os 5 como "pedido do utilizador, para o início da fila", e o 1.º entregue é o 1.º do GitHub; o GitHub respondeu 503 e 429 a alguns downloads, que voltaram ao início da fila e entraram à tentativa seguinte; a pesquisa passou de "Nenhuma página" para 5 resultados |
 | W38 | Arrancar um servidor gRPC duas vezes na mesma porta (issue #70) | Testes unitários (`tests/test_config.py`, 3 testes: porta ocupada, `add_insecure_port` a devolver 0, servidor reiniciado volta a abrir a porta) e teste real em 2 máquinas: Queue, Gateway e barrel 1 no Mac; barrel 2 na VM Linux. Arrancar o barrel 2 outra vez sem parar o primeiro; depois matar o barrel 2 (`kill -9`) e arrancá-lo logo a seguir. No Mac, arrancar a Queue, a Gateway e um barrel duas vezes cada | O segundo arranque termina com uma mensagem clara e o primeiro continua a funcionar; um barrel reiniciado volta a abrir a porta | Pass (01/12): "Erro: não consegui abrir a porta 50062. Já está a ser usada (o barrel 2 já está a correr?) ou não é uma porta válida.", com código de saída 1; o `ss` mostra um só processo na 50062 (antes da correção eram dois); a Gateway continua com os 2 barrels prontos, e o barrel 2 responde ao `GetStatus`. O barrel 2 reiniciado abre a porta logo e volta a "pronto". No Mac, os três dão o mesmo erro. Antes da correção, o problema também existia no macOS, e não só em Linux |
+| W39 | Testes unitários do pedido à IA | `python -m pytest tests/test_ai_api.py`: 24 testes, com o `requests` substituído por respostas simuladas (mensagens com as instruções, os termos e no máximo 10 resultados; chave, modelo, timeout e `reasoning` só quando pedido; modelos de reserva no campo `models`; o modelo de reserva fica no log; timeout, falha de rede, resposta inválida, 401, 402, 429, erro com HTTP 200, sem `choices`, texto vazio) | Todos passam; todas as falhas chegam como `AIError` | Pass (01/12) |
+| W40 | Testes unitários da análise na Web | `python -m pytest tests/test_web_ai.py`: 37 testes com o `TestClient`, a Gateway falsa e a IA simulada (caches: chave sem maiúsculas nem espaços, segunda análise sem pedido, erros não guardados, limite de tamanho; a análise não volta a chamar o `Search`; 400 sem pesquisa mostrada, na página 2 e sem resultados; 502 se a IA falha; 503 sem chave; `GET` dá 405; a página mostra a caixa e o `ai.js` só na primeira página com resultados e não espera pela IA; termos escapados no `data-q`; `AI_MODEL` e `AI_REASONING` inválidos terminam com mensagem) | Todos passam | Pass (01/12) |
+| W41 | Pedido ao OpenRouter verdadeiro | `ai_api.analyse` com a chave real e resultados de uma pesquisa; depois um modelo que não existe e uma chave errada | Análise em português europeu, em texto simples; os erros chegam como `AIError` com uma mensagem clara | Pass (01/12): 4 a 5 s, texto em português europeu sem markdown; o modelo inexistente e a chave errada deram as mensagens previstas |
+| W42 | Análise por IA no browser, de ponta a ponta | Queue, Gateway, 1 barrel, 1 downloader e servidor Web verdadeiros, com a chave real; pesquisar `python`, recarregar, ir à página 2 | A página aparece logo; a análise chega uns segundos depois; ao recarregar vem da cache; na página 2 não há caixa | Pass (01/12), à segunda: na primeira tentativa, o modelo configurado estava quase em baixo (16,7% de uptime no OpenRouter) e o pedido esgotou os 30 s; a caixa mostrou "O serviço de IA não respondeu em 30 s" e o resto da página ficou normal. Com outro modelo, a análise apareceu (cita os resultados do GitHub e o site da linguagem Python); `readme` respondeu em 1,8 s pela rota |
+| W43 | Modelos de reserva com o OpenRouter verdadeiro | Pedido com um modelo com 429 em `model` e outro em `models`; depois dois modelos com 429 | O OpenRouter tenta a reserva; se todas falharem, devolve o erro | Pass (01/12): com reserva, HTTP 200 em 1,2 s e `model` da resposta igual ao modelo de reserva; com as duas a falhar, 429, com o erro de cada modelo (o da reserva em `previous_errors`) |
