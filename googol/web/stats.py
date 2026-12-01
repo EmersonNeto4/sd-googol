@@ -28,8 +28,9 @@ de cada vez, por isso não precisa de lock.
 fila uma a uma, por ordem, e envia cada uma a todos os browsers ao mesmo
 tempo, com um limite de tempo por browser. Assim, nenhum browser recebe uma
 mensagem antiga depois de uma nova, e um browser que não lê (ex.: um
-telemóvel em segundo plano) não atrasa os outros: ao fim de ``SEND_TIMEOUT``
-segundos é desligado, e o JavaScript dele volta a ligar. Com uma tarefa por
+telemóvel em segundo plano) não atrasa a mensagem atual para os outros. A
+mensagem seguinte espera por ele, no máximo ``SEND_TIMEOUT`` segundos: ao fim
+desse tempo é desligado, e o JavaScript dele volta a ligar. Com uma tarefa por
 mensagem (a primeira versão), duas mensagens seguidas podiam chegar a um
 browser pela ordem errada, e o painel ficava com o valor antigo.
 """
@@ -144,8 +145,10 @@ class StatsHub:
                 print("Estatísticas: erro inesperado, a voltar a subscrever")
                 traceback.print_exc()
                 # O erro pode ter sido a meio do stream: cancelá-lo, senão a Gateway
-                # ficava com uma thread presa a esse stream por cada erro
-                self.stream.cancel()
+                # ficava com uma thread presa a esse stream por cada erro. Se o erro
+                # veio do próprio subscribe_stats na primeira volta, ainda não há stream
+                if self.stream is not None:
+                    self.stream.cancel()
                 self.publish(UNAVAILABLE)
             # Espera antes de voltar a subscrever; o wait acorda logo se o stop() for chamado
             self.stopping.wait(self.retry_wait)
@@ -192,9 +195,11 @@ class StatsHub:
         """A única tarefa de envio: tira as mensagens da fila, por ordem, e envia-as (server push).
 
         Cada mensagem vai a todos os destinatários ao mesmo tempo
-        (``asyncio.gather``), por isso um browser lento não atrasa os outros.
-        A mensagem seguinte só sai depois de esta chegar a todos (ou de um
-        browser lento ser desligado): é isto que garante a ordem.
+        (``asyncio.gather``), por isso um browser lento não atrasa esta
+        mensagem para os outros. A mensagem seguinte só sai depois de esta
+        chegar a todos (ou de um browser lento ser desligado, no máximo ao fim
+        de ``send_timeout`` segundos): é isto que garante a ordem, e é esse o
+        atraso máximo que um browser lento causa aos outros.
         """
         while True:
             targets, data = await self.queue.get()
