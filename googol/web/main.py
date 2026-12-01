@@ -39,7 +39,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 import config
 from web import routes
-from web.ai_analysis import AIAnalyst, parse_reasoning
+from web.ai_analysis import AIAnalyst, parse_models, parse_reasoning
 from web.github_auth import GitHubAuth
 from web.models import Gateway
 from web.stats import StatsHub
@@ -117,6 +117,7 @@ def create_app(cfg):
         github_timeout = float(config.get(cfg, "GITHUB_HTTP_TIMEOUT"))
         ai_timeout = float(config.get(cfg, "AI_HTTP_TIMEOUT"))
         ai_reasoning = parse_reasoning(config.get(cfg, "AI_REASONING"))
+        ai_models = parse_models(config.get(cfg, "AI_MODEL"))
     except ValueError as e:
         sys.exit(f"Erro: valor inválido na configuração do servidor Web: {e}")
 
@@ -156,7 +157,7 @@ def create_app(cfg):
     # Análise por IA dos resultados (web/ai_analysis.py). Sem a chave no secrets.env,
     # a análise fica desligada e os resultados aparecem igual.
     app.state.ai = AIAnalyst(config.get(cfg, "AI_API_URL"), config.optional(cfg, "OPENROUTER_API_KEY"),
-                             config.get(cfg, "AI_MODEL"), ai_timeout, ai_reasoning)
+                             ai_models, ai_timeout, ai_reasoning)
     if not app.state.ai.enabled:
         print("Aviso: sem OPENROUTER_API_KEY no secrets.env, a análise por IA fica desligada")
 

@@ -36,7 +36,7 @@ def fake_post(monkeypatch):
 
 def analyse(**kwargs):
     messages = ai_api.build_messages("universidade coimbra", RESULTS)
-    return ai_api.analyse(URL, KEY, MODEL, messages, timeout=20, **kwargs)
+    return ai_api.analyse(URL, KEY, [MODEL], messages, timeout=20, **kwargs)
 
 
 # --- mensagens ----------------------------------------------------------------
@@ -74,6 +74,23 @@ def test_pedido_com_chave_modelo_mensagens_e_timeout(fake_post):
     assert kwargs["json"]["messages"][0]["role"] == "system"
     # Sem reasoning=..., o parâmetro não é enviado (outros fornecedores não o conhecem)
     assert "reasoning" not in kwargs["json"]
+    # Com um só modelo, não há reservas
+    assert "models" not in kwargs["json"]
+
+
+def test_modelos_de_reserva_vao_no_campo_models(fake_post):
+    messages = ai_api.build_messages("x", RESULTS)
+    ai_api.analyse(URL, KEY, ["a:free", "b:free", "c:free"], messages, timeout=20)
+    payload = fake_post.calls[0][1]["json"]
+    assert payload["model"] == "a:free"
+    assert payload["models"] == ["b:free", "c:free"]
+
+
+def test_resposta_de_um_modelo_de_reserva_fica_no_log(fake_post, capsys):
+    fake_post.result = FakeResponse(json_data={**completion("Texto."), "model": "b:free"})
+    messages = ai_api.build_messages("x", RESULTS)
+    assert ai_api.analyse(URL, KEY, ["a:free", "b:free"], messages, timeout=20) == "Texto."
+    assert "o modelo a:free falhou, respondeu o b:free" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("value", [True, False])

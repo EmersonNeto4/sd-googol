@@ -42,18 +42,18 @@ def cache_key(query):
 class AIAnalyst:
     """O serviço de IA configurado e as caches das análises (uma instância em ``app.state.ai``)."""
 
-    def __init__(self, url, api_key, model, timeout, reasoning=None, max_entries=MAX_ENTRIES):
+    def __init__(self, url, api_key, models, timeout, reasoning=None, max_entries=MAX_ENTRIES):
         """
         :param url: endpoint de chat completions (``AI_API_URL``).
         :param api_key: chave do serviço (``OPENROUTER_API_KEY`` do ``secrets.env``; ``None`` se faltar).
-        :param model: nome do modelo (``AI_MODEL``).
+        :param models: lista dos modelos, o preferido primeiro (``AI_MODEL``, ver ``parse_models``).
         :param timeout: segundos até desistir de um pedido (``AI_HTTP_TIMEOUT``).
         :param reasoning: ``True``/``False``/``None``, ver ``ai_api.analyse`` (``AI_REASONING``).
         :param max_entries: pesquisas guardadas em cada cache.
         """
         self.url = url
         self.api_key = api_key
-        self.model = model
+        self.models = models
         self.timeout = timeout
         self.reasoning = reasoning
         self.max_entries = max_entries
@@ -64,7 +64,7 @@ class AIAnalyst:
     @property
     def enabled(self):
         """``False`` se falta a chave, o URL ou o modelo: a análise fica desligada."""
-        return bool(self.api_key and self.url and self.model)
+        return bool(self.api_key and self.url and self.models)
 
     def _put(self, cache, key, value):
         """Guarda ``value`` e tira a pesquisa usada há mais tempo se a cache passar do limite. Com o lock."""
@@ -104,7 +104,7 @@ class AIAnalyst:
         if not results:
             raise LookupError(query)
         messages = ai_api.build_messages(query, results)
-        text = ai_api.analyse(self.url, self.api_key, self.model, messages, self.timeout,
+        text = ai_api.analyse(self.url, self.api_key, self.models, messages, self.timeout,
                               reasoning=self.reasoning)
         with self._lock:
             self._put(self._analyses, key, text)
@@ -127,3 +127,16 @@ def parse_reasoning(value):
     if value in ("true", "false"):
         return value == "true"
     raise ValueError(f"AI_REASONING tem de ser true, false ou vazio, e não '{value}'")
+
+
+def parse_models(value):
+    """``AI_MODEL`` da configuração: um modelo, ou vários separados por vírgulas (o preferido primeiro).
+
+    Devolve a lista dos nomes, sem espaços à volta e sem entradas vazias.
+
+    :raises ValueError: sem nenhum modelo.
+    """
+    models = [name.strip() for name in (value or "").split(",") if name.strip()]
+    if not models:
+        raise ValueError("AI_MODEL tem de ter pelo menos um modelo")
+    return models

@@ -47,19 +47,26 @@ def build_messages(query, results):
     ]
 
 
-def analyse(url, api_key, model, messages, timeout, reasoning=None):
+def analyse(url, api_key, models, messages, timeout, reasoning=None):
     """Pede ao modelo uma resposta às ``messages`` e devolve o texto.
 
     :param url: endpoint de chat completions (ex.: o do OpenRouter).
     :param api_key: chave da API, enviada em ``Authorization: Bearer``.
-    :param model: nome do modelo (ex.: um modelo ``:free`` do OpenRouter).
+    :param models: lista com os nomes dos modelos, por ordem de preferência
+        (ex.: modelos ``:free`` do OpenRouter). O primeiro vai no campo
+        ``model``; os outros, se os houver, no campo ``models`` do OpenRouter,
+        que os tenta por ordem quando o anterior falha (em baixo, limite de
+        pedidos, moderação). Os modelos gratuitos vão e vêm: com reservas, a
+        análise não depende de um só. Tudo no mesmo pedido HTTP.
     :param timeout: segundos até desistir do pedido.
     :param reasoning: ``True``/``False`` para ligar ou desligar o raciocínio dos
         modelos que o têm (parâmetro do OpenRouter); ``None`` não o envia, para
         fornecedores que não o conhecem.
     :raises AIError: falha de rede, timeout, resposta de erro, ou sem texto.
     """
-    payload = {"model": model, "messages": messages, "temperature": 0.2}
+    payload = {"model": models[0], "messages": messages, "temperature": 0.2}
+    if len(models) > 1:
+        payload["models"] = models[1:]
     if reasoning is not None:
         payload["reasoning"] = {"enabled": reasoning}
     try:
@@ -90,6 +97,10 @@ def analyse(url, api_key, model, messages, timeout, reasoning=None):
         raise AIError("O serviço de IA devolveu uma resposta sem texto") from e
     if not isinstance(text, str) or not text.strip():
         raise AIError("O modelo não devolveu nenhum texto")
+    # O campo "model" da resposta diz que modelo respondeu: fica no log quando foi uma reserva
+    answered = data.get("model")
+    if answered and answered != models[0]:
+        print(f"Análise por IA: o modelo {models[0]} falhou, respondeu o {answered}")
     return text.strip()
 
 

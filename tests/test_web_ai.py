@@ -12,7 +12,7 @@ from test_github_api import FakeRequest, FakeResponse
 from test_web_app import web_test_config
 from test_web_models import RETRIES, RETRY_WAIT, RPC_TIMEOUT, FakeGateway, start_server
 from web import ai_api
-from web.ai_analysis import AIAnalyst, cache_key, parse_reasoning
+from web.ai_analysis import AIAnalyst, cache_key, parse_models, parse_reasoning
 from web.main import create_app
 from web.models import Gateway
 
@@ -30,7 +30,7 @@ def fake_ai(monkeypatch):
 # --- model --------------------------------------------------------------------
 
 def analyst(**kwargs):
-    return AIAnalyst("https://ia.example/v1", "chave", "modelo:free", 5, **kwargs)
+    return AIAnalyst("https://ia.example/v1", "chave", ["modelo:free"], 5, **kwargs)
 
 
 def test_chave_da_cache_ignora_espacos_e_maiusculas():
@@ -38,7 +38,7 @@ def test_chave_da_cache_ignora_espacos_e_maiusculas():
 
 
 def test_desligado_sem_chave():
-    assert not AIAnalyst("https://ia.example/v1", None, "modelo:free", 5).enabled
+    assert not AIAnalyst("https://ia.example/v1", None, ["modelo:free"], 5).enabled
     assert analyst().enabled
 
 
@@ -97,6 +97,20 @@ def test_guarda_resultados_do_protobuf_so_com_titulo_e_citacao():
 ])
 def test_parse_reasoning(value, expected):
     assert parse_reasoning(value) is expected
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("a:free", ["a:free"]),
+    (" a:free , b:free,,c:free ", ["a:free", "b:free", "c:free"]),
+])
+def test_parse_models(value, expected):
+    assert parse_models(value) == expected
+
+
+@pytest.mark.parametrize("value", ["", " , ", None])
+def test_parse_models_sem_nenhum(value):
+    with pytest.raises(ValueError, match="AI_MODEL"):
+        parse_models(value)
 
 
 def test_parse_reasoning_invalido():
@@ -185,6 +199,19 @@ def test_analise_desligada_sem_chave(fake_ai):
 def test_get_nao_e_aceite(web):
     # Só POST com JSON: um <img src="/ai/analysis?q=..."> noutro site não gasta pedidos
     assert web.get("/ai/analysis", params={"q": "zebra"}).status_code == 405
+
+
+def test_modelos_da_configuracao_chegam_ao_pedido(fake_ai):
+    app = create_app(web_test_config(OPENROUTER_API_KEY="chave", AI_MODEL="a:free, b:free"))
+    app.state.ai.remember_results("zebra", RESULTS)
+    assert TestClient(app).post("/ai/analysis", json={"q": "zebra"}).status_code == 200
+    payload = fake_ai.calls[0][1]["json"]
+    assert payload["model"] == "a:free" and payload["models"] == ["b:free"]
+
+
+def test_ai_model_vazio_termina_com_mensagem():
+    with pytest.raises(SystemExit, match="AI_MODEL"):
+        create_app(web_test_config(AI_MODEL=" "))
 
 
 def test_ai_reasoning_invalido_termina_com_mensagem():
