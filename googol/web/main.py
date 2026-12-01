@@ -46,7 +46,7 @@ try:
     RPC_TIMEOUT = float(config.get(cfg, "WEB_RPC_TIMEOUT"))
     RETRIES = int(config.get(cfg, "WEB_RETRIES"))
     RETRY_WAIT = float(config.get(cfg, "WEB_RETRY_WAIT"))
-    RECONNECT_BACKOFF = float(config.get(cfg, "WEB_RECONNECT_BACKOFF"))
+    RECONNECT_BACKOFF = config.reconnect_backoff(cfg)
 except ValueError as e:
     sys.exit(f"Erro: valor inválido na configuração do servidor Web: {e}")
 
