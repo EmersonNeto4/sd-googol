@@ -12,11 +12,13 @@ from urllib.parse import urlencode, urlparse
 
 from fastapi import APIRouter, Form, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from web import github_api
+from web.ai_api import AIError
 from web.github_api import GitHubAuthError, GitHubError
 from web.github_auth import InvalidCallback
 from web.models import GatewayUnavailable
@@ -118,6 +120,10 @@ def search(request: Request, q: str = "", page: int = 1):
     except GatewayUnavailable as e:
         return templates.TemplateResponse(request, "results.html", {"q": q, "error": str(e), **github},
                                           status_code=503)
+    # A análise por IA usa os resultados da primeira página, guardados aqui (ver web/ai_analysis.py)
+    ai = request.app.state.ai
+    if ai.enabled and result.page == 0 and result.results:
+        ai.remember_results(q, result.results)
     return templates.TemplateResponse(request, "results.html", {"q": q, "search": result, **github})
 
 
@@ -272,6 +278,48 @@ def github_index(request: Request, q: str = Form("")):
         return RedirectResponse(results_page, status_code=303)
     request.session[GITHUB_RESULT_KEY] = send_to_index(request.app.state.gateway, urls)
     return RedirectResponse(results_page, status_code=303)
+
+
+class AnalysisRequest(BaseModel):
+    """Corpo JSON do ``POST /ai/analysis``: os termos da pesquisa a analisar."""
+
+    q: str = ""
+
+
+@router.post("/ai/analysis")
+def ai_analysis(request: Request, body: AnalysisRequest):
+    """Análise por IA dos resultados da pesquisa ``q``, em JSON: ``{"text": ...}`` ou ``{"error": ...}``.
+
+    É pedida pelo JavaScript da página de resultados (``static/ai.js``) depois
+    de a página abrir: o serviço de IA demora segundos, e a página não fica à
+    espera dele. Só analisa pesquisas cuja primeira página este servidor
+    mostrou (os resultados ficam guardados pela rota ``/search``).
+
+    O pedido é um POST com corpo JSON: o browser não deixa outro site enviá-lo
+    sem autorização do nosso servidor (CORS), por isso outro site não pode
+    gastar os pedidos diários do serviço de IA através dos browsers de quem o
+    visita.
+
+    Códigos: 200 com o texto; 400 sem pesquisa, ou sem resultados guardados
+    para ela; 502 se o serviço de IA falhar; 503 se a análise estiver desligada.
+    """
+    ai = request.app.state.ai
+    if not ai.enabled:
+        return JSONResponse({"error": "A análise por IA não está configurada neste servidor."},
+                            status_code=503)
+    q = body.q.strip()
+    if not q:
+        return JSONResponse({"error": "Falta a pesquisa a analisar."}, status_code=400)
+    try:
+        text = ai.analysis(q)
+    except LookupError:
+        return JSONResponse({"error": "Não há resultados desta pesquisa para analisar."},
+                            status_code=400)
+    except AIError as e:
+        # 502: o servidor Web funcionou, mas o serviço de que depende (a IA) falhou
+        print(f"Análise por IA falhou para '{q}': {e}")
+        return JSONResponse({"error": f"Não foi possível gerar a análise: {e}."}, status_code=502)
+    return {"text": text}
 
 
 def send_to_index(gateway, urls):
