@@ -59,6 +59,20 @@ O `main.py` cria a aplicação (`create_app`) a partir da configuração. As pá
 <!-- ~250 palavras (Gonçalo). Do stream gRPC SubscribeStats ao browser: uma subscrição,
      a fila e a tarefa de envio, o endpoint /ws/stats, o stats.js, as falhas. -->
 
+As estatísticas (top 10 das pesquisas, barrels ativos com o tamanho do índice e tempo médio de resposta de cada barrel, em décimas de segundo, medido na Gateway) chegam ao browser por *server push*, só quando algo muda, sem refresh nem polling:
+
+```text
+Gateway --stream gRPC SubscribeStats--> thread do StatsHub --fila--> tarefa de envio --WebSocket /ws/stats--> browsers
+```
+
+**Integração com o gRPC:** o servidor Web abre **uma só** subscrição `SubscribeStats` para todos os browsers. Na Gateway, cada stream ocupa uma thread enquanto está aberto, por isso uma subscrição por browser esgotava-as. A thread do `StatsHub` fica parada no `for stats in stream` até a Gateway enviar uma mensagem, converte-a em JSON e guarda-a como a última.
+
+**Do gRPC ao WebSocket:** os WebSockets vivem no ciclo de eventos do uvicorn, onde a thread não pode mexer. A thread põe cada mensagem numa `asyncio.Queue` com `call_soon_threadsafe`, e uma só tarefa envia-as por ordem, a todos os browsers ao mesmo tempo, com 2 s de limite por browser: quem deixou de ler é desligado ao fim desse tempo.
+
+**O endpoint `/ws/stats`** aceita a ligação e manda logo a última mensagem, para o painel não ficar vazio. No browser, o `stats.js` abre o WebSocket quando a página carrega (`wss://` em HTTPS), desenha cada mensagem com `textContent` (as pesquisas vêm de utilizadores) e, se a ligação cair, volta a ligar ao fim de 2 s (não é polling: só repõe o canal).
+
+**Falhas:** se a Gateway cair, o painel mostra "Estatísticas indisponíveis" uma só vez, e a thread volta a subscrever sozinha. Ao terminar, o servidor cancela a subscrição, e a Gateway liberta a thread.
+
 ## 3. Integração REST
 
 <!-- ~250 palavras. EMERSON (#51, #52): GitHub /search/code com OAuth 2.0 feito à mão
