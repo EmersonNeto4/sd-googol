@@ -131,7 +131,7 @@ Por omissão, o servidor Web usa HTTP. Para usar HTTPS, gera-se um certificado a
 
 ### No dia da defesa (2 máquinas)
 
-A checklist pede 2 máquinas: a **máquina 1** corre a Queue, a Gateway, o barrel 1, um downloader e o cliente de consola; a **máquina 2** corre o barrel 2, o servidor Web e o browser. Ao chegar à sala:
+A checklist pede 2 máquinas: a **máquina 1** corre a Queue, a Gateway, o barrel 1, um downloader e o cliente de consola; a **máquina 2** corre o barrel 2, o servidor Web e o browser. A checklist também aceita um portátil com uma VM: uma VM Linux com o seu próprio IP (ex.: no OrbStack ou no UTM) serve de máquina 2, instalada como qualquer outra máquina, seguindo este README (foi assim que ensaiámos, testes W26 a W31). Ao chegar à sala:
 
 1. Ligar as duas máquinas à mesma rede (ou à mesma VPN, ex.: Tailscale) e ver o IP de cada uma.
 2. **Nas duas máquinas**, no `googol.env`: `GATEWAY_HOST` e `QUEUE_HOST` com o IP da máquina 1 (ou as variáveis de ambiente com o mesmo nome).
