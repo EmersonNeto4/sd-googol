@@ -12,7 +12,8 @@ Implementação em **Python + gRPC**, com um frontend Web em **FastAPI**.
 ├── googol/            # Código do projeto (Gateway, Barrels, Downloaders, Queue, Cliente, Servidor Web), ver googol/README.md
 ├── tests/             # Testes unitários (pytest)
 ├── requirements.txt
-└── RELATORIO.md       # Relatório da Meta 1
+├── RELATORIO.md       # Relatório da Meta 1 (o motor distribuído)
+└── RELATORIO_META2.md # Relatório da Meta 2 (o servidor Web)
 ```
 
 ## Instalação
@@ -153,4 +154,4 @@ Os testes não precisam de nenhum componente a correr. Mais detalhes em [tests/R
 
 ## Documentação
 
-O relatório da Meta 1 é o [RELATORIO.md](RELATORIO.md). No repositório Git há também a pasta `docs/` (rascunho do relatório, decisões, plano de trabalho) e a `aulas/` (fichas das aulas práticas: a Ficha 3 resolvida, base da Meta 1, e as fichas 4, 5 e 6, base da Meta 2), que não fazem parte da entrega.
+O relatório da Meta 2 é o [RELATORIO_META2.md](RELATORIO_META2.md); o da Meta 1, que explica o motor distribuído usado pela Web, é o [RELATORIO.md](RELATORIO.md). No repositório Git há também a pasta `docs/` (rascunho do relatório, decisões, plano de trabalho) e a `aulas/` (fichas das aulas práticas: a Ficha 3 resolvida, base da Meta 1, e as fichas 4, 5 e 6, base da Meta 2), que não fazem parte da entrega.
