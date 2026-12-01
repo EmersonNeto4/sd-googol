@@ -90,7 +90,7 @@ Todos os comandos correm a partir de `googol/`, cada um num terminal (ou noutra 
 5. **Cliente:** `python client.py`. Pode haver vários, em qualquer máquina: só precisam de `GATEWAY_HOST` e `GATEWAY_PORT` no `googol.env`. O menu tem 4 opções: indexar um URL, pesquisar (10 resultados por página: `s` seguinte, `a` anterior, o número de um resultado mostra as páginas que apontam para ele), estatísticas em tempo real (Enter para voltar) e sair. Se a Gateway não responder, o cliente tenta outra vez durante cerca de 20 s. As chaves `CLIENT_*` do `googol.env` definem o timeout, as tentativas e a espera entre elas.
 6. **Servidor Web:** `python -m web.main` (com o `-m`, também a partir de `googol/`). Abrir no browser `http://<IP da máquina do servidor Web>:8000` (ou `http://127.0.0.1:8000` na mesma máquina). Tal como o cliente, só fala com a Gateway, por isso só precisa de `GATEWAY_HOST` e `GATEWAY_PORT`, e pode correr ao mesmo tempo que o cliente de consola, com a mesma informação. A porta é `WEB_PORT` no `googol.env`; as chaves `WEB_RPC_TIMEOUT`, `WEB_RETRIES` e `WEB_RETRY_WAIT` definem o timeout e as tentativas antes de mostrar um erro. O servidor arranca mesmo com a Gateway em baixo.
 
-   No browser: a página inicial tem o formulário para indexar um URL, e a caixa de pesquisa está no topo de todas as páginas. Os resultados aparecem 10 de cada vez, com os links anterior e seguinte. Em cada resultado, o link "ver páginas" mostra as páginas que apontam para ele. A página inicial mostra também as estatísticas em tempo real (top 10 das pesquisas e barrels ativos com o tamanho do índice e o tempo médio de resposta), atualizadas por WebSocket sempre que algo muda; precisa de JavaScript ativo no browser. Na página de resultados, o botão "Indexar 5 ficheiros do GitHub com estes termos" precisa de uma OAuth App do GitHub (secção *Indexar ficheiros do GitHub*).
+   No browser: a página inicial tem o formulário para indexar um URL, e a caixa de pesquisa está no topo de todas as páginas. Os resultados aparecem 10 de cada vez, com os links anterior e seguinte. Em cada resultado, o link "ver páginas" mostra as páginas que apontam para ele. A página inicial mostra também as estatísticas em tempo real (top 10 das pesquisas e barrels ativos com o tamanho do índice e o tempo médio de resposta), atualizadas por WebSocket sempre que algo muda; precisa de JavaScript ativo no browser. Na página de resultados, o botão "Indexar 5 ficheiros do GitHub com estes termos" precisa de uma OAuth App do GitHub (secção *Indexar ficheiros do GitHub*), e a caixa "Análise por IA" precisa de uma chave do OpenRouter (secção *Análise por IA*).
 
 Para começar com o estado limpo, apagar a pasta `googol/data/`.
 
@@ -151,6 +151,26 @@ Na página de resultados, o botão **"Indexar 5 ficheiros do GitHub com estes te
    Sem estas chaves, o servidor Web arranca com o aviso "a indexação de ficheiros do GitHub fica desligada". A chave `GITHUB_HTTP_TIMEOUT` do `googol.env` define quanto tempo espera por cada pedido ao GitHub.
 3. **Usar:** pesquisar e carregar no botão. Da primeira vez, o browser vai ao GitHub, que pede para autorizar o Googol, e volta à mesma pesquisa; carregar outra vez no botão. A página mostra os URLs enviados, e os ficheiros aparecem nas pesquisas depois de os downloaders os processarem (normalmente poucos segundos). A autorização fica guardada no servidor Web até ele reiniciar; depois, o botão volta a passar pelo GitHub (sem perguntar nada, se a app já estiver autorizada). O GitHub limita a pesquisa de código a cerca de 10 pedidos por minuto: acima disso, a página mostra quanto esperar.
 
+### Análise por IA (OpenRouter)
+
+Na primeira página de resultados, a caixa **"Análise por IA"** mostra um pequeno texto, gerado por um modelo de IA a partir dos títulos e das citações dos 10 resultados. A página aparece logo; a análise chega uns segundos depois, pedida pelo JavaScript da página (precisa de JavaScript ativo). Usamos o [OpenRouter](https://openrouter.ai), com modelos gratuitos. Sem chave, a caixa não aparece e o resto do Googol funciona igual.
+
+1. **Criar a chave** (uma vez): criar uma conta em <https://openrouter.ai> e, em <https://openrouter.ai/settings/keys>, carregar em **Create API Key**. Não é preciso pôr créditos: os modelos `:free` são gratuitos, com um limite de cerca de 50 pedidos por dia e 20 por minuto.
+2. **No `secrets.env` da máquina do servidor Web** (fora do Git):
+
+   ```
+   OPENROUTER_API_KEY=<chave>
+   ```
+
+   Sem ela, o servidor Web arranca com o aviso "a análise por IA fica desligada".
+3. **Configuração** (no `googol.env`, já preenchida):
+   - `AI_MODEL`: os modelos, separados por vírgulas, o preferido primeiro. Se um falhar (em baixo ou sem pedidos livres), o OpenRouter tenta o seguinte. Os modelos gratuitos vão e vêm: se a análise falhar sempre, escolher outros em <https://openrouter.ai/models?max_price=0>;
+   - `AI_API_URL`: o endpoint de chat completions. O formato é o mesmo na OpenAI e no Ollama, por isso trocar de fornecedor é mudar o URL, o modelo e a chave;
+   - `AI_HTTP_TIMEOUT`: segundos até desistir de um pedido;
+   - `AI_REASONING`: `true` ou `false` liga ou desliga o raciocínio dos modelos que o têm; vazio não envia o parâmetro (para outros fornecedores).
+
+A análise de cada pesquisa fica guardada no servidor Web até ele reiniciar: recarregar a página, ou repetir a pesquisa noutro browser, não gasta outro pedido.
+
 ### No dia da defesa (2 máquinas)
 
 A checklist pede 2 máquinas: a **máquina 1** corre a Queue, a Gateway, o barrel 1, um downloader e o cliente de consola; a **máquina 2** corre o barrel 2, o servidor Web e o browser. A checklist também aceita um portátil com uma VM: uma VM Linux com o seu próprio IP (ex.: no OrbStack ou no UTM) serve de máquina 2, instalada como qualquer outra máquina, seguindo este README (foi assim que ensaiámos, testes W26 a W31). Ao chegar à sala:
@@ -159,7 +179,7 @@ A checklist pede 2 máquinas: a **máquina 1** corre a Queue, a Gateway, o barre
 2. **Nas duas máquinas**, no `googol.env`: `GATEWAY_HOST` e `QUEUE_HOST` com o IP da máquina 1 (ou as variáveis de ambiente com o mesmo nome).
 3. Em cada barrel: `BARREL_HOST` com o IP da máquina onde ele corre (`barrel1.env` com o IP da máquina 1, `barrel2.env` com o da máquina 2).
 4. **Na máquina 2**, para o HTTPS: gerar o certificado com o IP dela nessa rede (secção anterior, passo 1) e preencher o `secrets.env` (passo 2).
-5. Na OAuth App do GitHub, o *Authorization callback URL* tem de ser o do servidor Web nessa rede: `https://<IP da máquina 2>:8000/github/callback` (secção *Indexar ficheiros do GitHub*). E o `secrets.env` da máquina 2 tem de ter o `GITHUB_CLIENT_ID` e o `GITHUB_CLIENT_SECRET`.
+5. Na OAuth App do GitHub, o *Authorization callback URL* tem de ser o do servidor Web nessa rede: `https://<IP da máquina 2>:8000/github/callback` (secção *Indexar ficheiros do GitHub*). E o `secrets.env` da máquina 2 tem de ter o `GITHUB_CLIENT_ID`, o `GITHUB_CLIENT_SECRET` e a `OPENROUTER_API_KEY`.
 6. Arrancar, pela ordem da secção *Arranque*: na máquina 1, a Queue, a Gateway, o barrel 1 e o downloader; na máquina 2, o barrel 2 e o servidor Web. Abrir o browser da máquina 2 em `https://<IP da máquina 2>:8000` e o cliente de consola na máquina 1.
 7. Confirmar: o painel da página inicial mostra os 2 barrels, e uma pesquisa feita no cliente de consola aparece no top 10 da Web.
 

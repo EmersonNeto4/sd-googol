@@ -19,6 +19,7 @@ desativadas as funcionalidades que precisam dos segredos.
 """
 import os
 import sys
+from concurrent import futures
 
 import grpc
 from dotenv import dotenv_values
@@ -112,3 +113,41 @@ def channel(address, backoff):
     :param backoff: espera máxima entre tentativas, em segundos (``reconnect_backoff``).
     """
     return grpc.insecure_channel(address, options=[("grpc.max_reconnect_backoff_ms", int(backoff * 1000))])
+
+
+def server(max_workers):
+    """Servidor gRPC que não partilha a porta com outro processo.
+
+    Por omissão, o gRPC liga a opção ``SO_REUSEPORT``, que deixa vários
+    processos ouvir na mesma porta: um barrel arrancado duas vezes por engano
+    ficava com os dois processos a correr, sem nenhum erro, e os pedidos
+    divididos entre eles (issue #70; visto em Linux e no macOS). Com a opção
+    desligada, o segundo arranque falha ao abrir a porta (ver ``listen``).
+    Todos os servidores gRPC do Googol são criados com esta função, para a
+    opção estar num só sítio.
+
+    :param max_workers: número de threads que atendem pedidos ao mesmo tempo.
+    """
+    return grpc.server(futures.ThreadPoolExecutor(max_workers=max_workers),
+                       options=[("grpc.so_reuseport", 0)])
+
+
+def listen(server, port, name):
+    """Põe o ``server`` a ouvir na ``port``, em todas as interfaces (``0.0.0.0``).
+
+    Se a porta já estiver a ser usada, termina com uma mensagem clara. Conforme
+    a versão do ``grpcio``, uma porta ocupada dá ``RuntimeError`` ou faz o
+    ``add_insecure_port`` devolver 0 sem exceção: tratam-se os dois casos.
+
+    :param port: a porta, ex.: ``50062`` (``"0"`` deixa o sistema escolher uma livre).
+    :param name: quem está a arrancar, para a mensagem (ex.: ``"o barrel 2"``).
+    :return: a porta aberta.
+    """
+    try:
+        bound = server.add_insecure_port(f"0.0.0.0:{port}")
+    except RuntimeError:
+        bound = 0
+    if bound == 0:
+        sys.exit(f"Erro: não consegui abrir a porta {port}. Já está a ser usada "
+                 f"({name} já está a correr?) ou não é uma porta válida.")
+    return bound

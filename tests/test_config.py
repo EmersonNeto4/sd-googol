@@ -90,3 +90,53 @@ def test_canal_com_espera_maxima_funciona():
     finally:
         channel.close()
         server.stop(grace=None)
+
+
+def test_segundo_servidor_na_mesma_porta_termina_com_mensagem():
+    # Issue #70: com o SO_REUSEPORT do gRPC, o segundo arrancava sem erro na mesma porta
+    first = config.server(1)
+    port = config.listen(first, 0, "o primeiro")
+    first.start()
+    try:
+        with pytest.raises(SystemExit) as error:
+            config.listen(config.server(1), port, "o barrel 2")
+        assert f"porta {port}" in str(error.value)
+        assert "o barrel 2 já está a correr?" in str(error.value)
+    finally:
+        first.stop(grace=None)
+
+
+class PortZeroServer:
+    """Servidor falso: o add_insecure_port devolve 0 sem exceção, como algumas versões do grpcio."""
+
+    def add_insecure_port(self, address):
+        return 0
+
+
+def test_porta_zero_sem_excecao_tambem_termina_com_mensagem():
+    with pytest.raises(SystemExit) as error:
+        config.listen(PortZeroServer(), 50062, "a Gateway")
+    assert "a Gateway já está a correr?" in str(error.value)
+
+
+def test_servidor_reiniciado_volta_a_abrir_a_mesma_porta():
+    # Um barrel que cai e volta a arrancar tem de conseguir a porta logo, mesmo
+    # depois de ter tido ligações (a porta pode ficar uns segundos em TIME_WAIT)
+    from test_web_models import FakeGateway
+    import googol_pb2
+    import googol_pb2_grpc
+
+    first = config.server(1)
+    googol_pb2_grpc.add_GatewayServicer_to_server(FakeGateway(), first)
+    port = config.listen(first, 0, "o primeiro")
+    first.start()
+    channel = config.channel(f"127.0.0.1:{port}", 1)
+    googol_pb2_grpc.GatewayStub(channel).GetBacklinks(googol_pb2.Url(url="https://a.pt/"), timeout=2)
+    channel.close()
+    first.stop(grace=None).wait()
+
+    second = config.server(1)
+    try:
+        assert config.listen(second, port, "o segundo") == port
+    finally:
+        second.stop(grace=None)

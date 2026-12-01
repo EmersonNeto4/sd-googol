@@ -154,11 +154,12 @@ Seguimos a divisão do `CLAUDE.md`. O **Gonçalo Bento** fez o servidor Web Fast
 | W35 | OAuth e pesquisa de código com o GitHub verdadeiro | Pass |
 | W36 | Login no GitHub pelo servidor Web | Pass |
 | W37 | Indexar 5 ficheiros do GitHub, de ponta a ponta | Pass |
-| W38 | Unitários do pedido à IA | Pass |
-| W39 | Unitários da análise na Web (rota, caches, página) | Pass |
-| W40 | Pedido ao OpenRouter verdadeiro | Pass |
-| W41 | Análise por IA no browser, de ponta a ponta | Pass |
-| W42 | Modelos de reserva com o OpenRouter verdadeiro | Pass |
+| W38 | Um servidor gRPC arrancado duas vezes na mesma porta termina com uma mensagem clara | Pass |
+| W39 | Unitários do pedido à IA | Pass |
+| W40 | Unitários da análise na Web (rota, caches, página) | Pass |
+| W41 | Pedido ao OpenRouter verdadeiro | Pass |
+| W42 | Análise por IA no browser, de ponta a ponta | Pass |
+| W43 | Modelos de reserva com o OpenRouter verdadeiro | Pass |
 
 ## 6. Limitações conhecidas
 
@@ -169,6 +170,5 @@ Seguimos a divisão do `CLAUDE.md`. O **Gonçalo Bento** fez o servidor Web Fast
 - Sem `WEB_SESSION_SECRET`, as sessões perdem-se quando o servidor reinicia.
 - O WebSocket não verifica a origem do browser: as estatísticas são públicas.
 - O uso em telemóvel só foi testado em emulação.
-- Em Linux, dois servidores gRPC (Gateway, barrel ou Queue) podem arrancar na mesma porta sem erro (`SO_REUSEPORT`), e os pedidos ficam divididos entre os dois (issue #70).
 - As páginas do GitHub trazem também o texto da interface (menus, "Sign in"), que entra no índice.
 - Os modelos de IA gratuitos mudam e têm limites diários; a análise só vê títulos e citações, e pode errar.

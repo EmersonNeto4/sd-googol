@@ -12,7 +12,6 @@ Arranque, a partir de ``googol/``::
 
     python gateway.py
 """
-from concurrent import futures
 import sys
 import threading
 import time
@@ -278,11 +277,12 @@ def serve():
     # Cada cliente subscrito às estatísticas ocupa uma thread enquanto o stream
     # estiver aberto (como o takeNext bloqueante na ficha 3): com poucas threads,
     # alguns clientes subscritos chegavam para a Gateway deixar de responder.
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=20))
+    # config.server: um segundo arranque na mesma porta falha (issue #70)
+    server = config.server(max_workers=20)
     servicer = GatewayServicer(config.address(cfg, "queue"), stopwords, rpc_timeout, status_interval,
                                config.reconnect_backoff(cfg))
     googol_pb2_grpc.add_GatewayServicer_to_server(servicer, server)
-    server.add_insecure_port(f"0.0.0.0:{port}")
+    config.listen(server, port, "a Gateway")
     server.start()
     print(f"Gateway a escutar na porta {port}")
     try:
