@@ -111,7 +111,7 @@ def create_app(cfg):
         rpc_timeout = float(config.get(cfg, "WEB_RPC_TIMEOUT"))
         retries = int(config.get(cfg, "WEB_RETRIES"))
         retry_wait = float(config.get(cfg, "WEB_RETRY_WAIT"))
-        reconnect_backoff = float(config.get(cfg, "WEB_RECONNECT_BACKOFF"))
+        reconnect_backoff = config.reconnect_backoff(cfg)
     except ValueError as e:
         sys.exit(f"Erro: valor inválido na configuração do servidor Web: {e}")
 

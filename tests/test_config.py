@@ -60,3 +60,33 @@ def test_exemplo_nao_tem_valores():
     values = dotenv_values(example)
     assert values, "o secrets.env.example devia ter as chaves"
     assert all(not v for v in values.values())
+
+
+
+# --- Espera máxima para voltar a ligar (RECONNECT_BACKOFF, issue #66) -------
+
+def test_espera_para_voltar_a_ligar_lida_do_googol_env():
+    assert config.reconnect_backoff(config.load_config()) > 0
+
+
+def test_espera_para_voltar_a_ligar_invalida_termina_com_mensagem():
+    with pytest.raises(SystemExit) as error:
+        config.reconnect_backoff({"RECONNECT_BACKOFF": "cinco"})
+    assert "RECONNECT_BACKOFF tem de ser um número" in str(error.value)
+
+
+def test_canal_com_espera_maxima_funciona():
+    # O canal criado pela função liga e faz pedidos como um canal normal
+    from test_web_models import FakeGateway, start_server
+    import googol_pb2
+    import googol_pb2_grpc
+
+    server, address = start_server(FakeGateway())
+    channel = config.channel(address, 1)
+    try:
+        stub = googol_pb2_grpc.GatewayStub(channel)
+        response = stub.GetBacklinks(googol_pb2.Url(url="https://a.pt/"), timeout=2)
+        assert list(response.urls) == ["https://b.pt/", "https://c.pt/"]
+    finally:
+        channel.close()
+        server.stop(grace=None)
