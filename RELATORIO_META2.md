@@ -117,7 +117,7 @@ Seguimos a divisão do `CLAUDE.md`. O **Gonçalo Bento** fez o servidor Web Fast
 
 | # | Teste | Resultado |
 |---|---|---|
-| W1–W3 | Arranque: página inicial, acesso a partir de outra máquina, sem `secrets.env` | Pass |
+| W1–W3, W44 | Arranque: página inicial, acesso a partir de outra máquina, sem `secrets.env`, e instalação numa pasta limpa só com o README | Pass |
 | W4, W5, W12, W23, W33, W34, W39, W40 | Testes unitários (pytest, 392): model, rotas, estatísticas, GitHub e IA, independentes da máquina | Pass |
 | W6–W8 | Indexar, pesquisar 10 a 10 e ver as ligações pela Web, igual à consola | Pass |
 | W9–W11 | Gateway ou Queue em baixo, páginas de erro e entradas inválidas | Pass |
