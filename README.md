@@ -58,6 +58,8 @@ Para correr em **várias máquinas**, mudar `GATEWAY_HOST` e `QUEUE_HOST` em `go
 
 Depois de um serviço estar em baixo, os componentes voltam a ligar-se a ele sozinhos. A chave `RECONNECT_BACKOFF` do `googol.env` é a espera máxima, em segundos, entre tentativas: sem ela, o gRPC chega a esperar 120 s, e um componente podia ficar cerca de 1 minuto sem dar pelo regresso do serviço.
 
+**Em Windows, uma porta pode estar reservada pelo sistema.** O Windows reserva blocos de portas, quase sempre acima da 49152, que podem mudar quando a máquina reinicia. Se um servidor disser que não conseguiu abrir a porta e nenhum outro processo a estiver a usar, o erro do gRPC antes dessa mensagem tem o código `10013` (uma porta ocupada dá `10048`). Os blocos veem-se com `netsh interface ipv4 show excludedportrange protocol=tcp`. Se a porta estiver num deles, escolher outra: `BARREL_PORT` no `barrelN.env`, ou `GATEWAY_PORT` e `QUEUE_PORT` no `googol.env` (estas duas iguais em todas as máquinas).
+
 Qualquer valor pode ser substituído só para uma execução, com uma variável de ambiente com o mesmo nome:
 
 ```bash
@@ -179,7 +181,7 @@ A checklist pede 2 máquinas: a **máquina 1** corre a Queue, a Gateway, o barre
 
 1. Ligar as duas máquinas à mesma rede (ou à mesma VPN, ex.: Tailscale) e ver o IP de cada uma.
 2. **Nas duas máquinas**, no `googol.env`: `GATEWAY_HOST` e `QUEUE_HOST` com o IP da máquina 1 (ou as variáveis de ambiente com o mesmo nome).
-3. Em cada barrel: `BARREL_HOST` com o IP da máquina onde ele corre (`barrel1.env` com o IP da máquina 1, `barrel2.env` com o da máquina 2).
+3. Em cada barrel: `BARREL_HOST` com o IP da máquina onde ele corre (`barrel1.env` com o IP da máquina 1, `barrel2.env` com o da máquina 2). Numa máquina Windows, confirmar que as portas não estão reservadas (secção *Configuração*).
 4. **Na máquina 2**, para o HTTPS: gerar o certificado com o IP dela nessa rede (secção anterior, passo 1) e preencher o `secrets.env` (passo 2).
 5. Na OAuth App do GitHub, o *Authorization callback URL* tem de ser o do servidor Web nessa rede: `https://<IP da máquina 2>:8000/github/callback` (secção *Indexar ficheiros do GitHub*). E o `secrets.env` da máquina 2 tem de ter o `GITHUB_CLIENT_ID`, o `GITHUB_CLIENT_SECRET` e a `OPENROUTER_API_KEY`.
 6. Arrancar, pela ordem da secção *Arranque*: na máquina 1, a Queue, a Gateway, o barrel 1 e o downloader; na máquina 2, o barrel 2 e o servidor Web. Abrir o browser da máquina 2 em `https://<IP da máquina 2>:8000` e o cliente de consola na máquina 1.

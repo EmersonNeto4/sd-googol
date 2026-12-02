@@ -118,13 +118,13 @@ Seguimos a divisão do `CLAUDE.md`. O **Gonçalo Bento** fez o servidor Web Fast
 | # | Teste | Resultado |
 |---|---|---|
 | W1–W3, W44 | Arranque: página inicial, acesso a partir de outra máquina, sem `secrets.env`, e instalação numa pasta limpa só com o README | Pass |
-| W4, W5, W12, W23, W33, W34, W39, W40 | Testes unitários (pytest, 392): model, rotas, estatísticas, GitHub e IA, independentes da máquina | Pass |
+| W4, W5, W12, W23, W33, W34, W39, W40 | Testes unitários (pytest, 393): model, rotas, estatísticas, GitHub e IA, independentes da máquina | Pass |
 | W6–W8 | Indexar, pesquisar 10 a 10 e ver as ligações pela Web, igual à consola | Pass |
 | W9–W11 | Gateway ou Queue em baixo, páginas de erro e entradas inválidas | Pass |
 | W13–W16 | WebSocket: push só com mudanças, painel sem recarregar, Gateway que reinicia, servidor que termina | Pass |
 | W17 | Página no telemóvel (emulação) | Pass |
 | W18–W21 | HTTPS: certificado, `wss://` e configuração errada | Pass |
-| W22, W24, W25 | Falhas de 4 minutos da Gateway e da Queue: a Web, a consola e a Gateway recuperam em cerca de 5 s | Pass |
+| W22, W24, W25, W45–W47 | Falhas de 4 minutos da Gateway, da Queue e de um barrel: todos os componentes recuperam em menos de 7 s | Pass |
 | W26–W31 | Ensaio em 2 máquinas: instalação só com o README, pesquisa, indexar, recuperação de um barrel, painel e HTTPS | Pass |
 | W32 | Barrel que volta aparece logo com o tamanho do índice | Pass |
 | W35–W37 | GitHub verdadeiro: OAuth, pesquisa de código e 5 ficheiros indexados de ponta a ponta | Pass |

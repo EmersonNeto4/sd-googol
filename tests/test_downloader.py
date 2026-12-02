@@ -27,6 +27,7 @@ STOPWORDS = frozenset({"de", "the"})
 URL = "https://a.pt/"
 STORE_RETRIES = 3
 RPC_TIMEOUT = 0.5  # curto: um barrel em baixo faz cada tentativa esperar o timeout inteiro
+RECONNECT_BACKOFF = 1
 
 
 def start_server(add_servicer, servicer):
@@ -180,7 +181,8 @@ def gateway(barrels):
 def make_worker(queue_stub, gateway_stub):
     """Um downloader com a configuração dos testes."""
     return Downloader(queue_stub, gateway_stub, STOPWORDS, http_timeout=10,
-                      rpc_timeout=RPC_TIMEOUT, store_retries=STORE_RETRIES)
+                      rpc_timeout=RPC_TIMEOUT, store_retries=STORE_RETRIES,
+                      reconnect_backoff=RECONNECT_BACKOFF)
 
 
 @pytest.fixture
@@ -493,6 +495,23 @@ def test_lista_de_barrels_e_pedida_para_cada_url(worker, web, queue, gateway, ba
     assert [p.url for p in b1.pages] == [URL, "https://b.pt/"]
     assert [p.url for p in b2.pages] == [URL]
     assert queue.in_progress == {} and queue.failures == {}
+
+
+def test_canal_de_cada_barrel_tem_espera_maxima(worker, web, queue, barrels, monkeypatch):
+    # Issue #66: sem o limite, um barrel que volta de uma falha longa fica cerca de 1 minuto sem páginas
+    created = []
+    original = downloader.config.channel
+
+    def channel(address, backoff):
+        created.append((address, backoff))
+        return original(address, backoff)
+
+    monkeypatch.setattr(downloader.config, "channel", channel)
+    pages, _ = web
+    pages[URL] = FakeResponse(html_page())
+    put(queue, URL)
+    assert worker.step() is True
+    assert created == [(barrels["b1"][1].address, RECONNECT_BACKOFF)]
 
 
 def test_canal_de_cada_barrel_e_reaproveitado(worker, web, queue, barrels):
