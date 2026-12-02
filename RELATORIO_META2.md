@@ -112,63 +112,32 @@ Seguimos a divisão do `CLAUDE.md`. O **Gonçalo Bento** fez o servidor Web Fast
 
 ## 5. Testes
 
-<!-- Tabela: uma linha por teste, # | Teste | Resultado (como no relatório da Meta 1).
+<!-- Tabela: testes agrupados por tipo, # | Teste | Resultado. Os números W são os do docs/relatorio.md.
      Os detalhes de cada teste (como, resultado esperado, valores medidos) estão em docs/relatorio.md. -->
 
 | # | Teste | Resultado |
 |---|---|---|
-| W1 | Servidor Web arranca e serve a página inicial | Pass |
-| W2 | Servidor Web acessível de outra máquina | Pass |
-| W3 | Arranque sem `secrets.env` | Pass |
-| W4 | Unitários do model (gRPC, retry, mensagens) | Pass |
-| W5 | Unitários da aplicação (rotas, erros, painel) | Pass |
-| W6 | Indexar um URL pela Web | Pass |
-| W7 | Pesquisa 10 a 10, igual à consola | Pass |
-| W8 | Ligações de um resultado, iguais à consola | Pass |
-| W9 | Gateway ou Queue em baixo, vistas da Web | Pass |
-| W10 | Páginas de erro 404, 405, 422 e 500 | Pass |
-| W11 | Entradas inválidas ou maliciosas | Pass |
-| W12 | Unitários das estatísticas e do WebSocket | Pass |
-| W13 | Push só quando há mudanças | Pass |
-| W14 | Painel atualizado no browser, sem recarregar | Pass |
-| W15 | Gateway reinicia: a Web volta a subscrever | Pass |
-| W16 | Servidor termina: subscrição cancelada | Pass |
+| W1–W3, W44 | Arranque: página inicial, acesso a partir de outra máquina, sem `secrets.env`, e instalação numa pasta limpa só com o README | Pass |
+| W4, W5, W12, W23, W33, W34, W39, W40 | Testes unitários (pytest, 392): model, rotas, estatísticas, GitHub e IA, independentes da máquina | Pass |
+| W6–W8 | Indexar, pesquisar 10 a 10 e ver as ligações pela Web, igual à consola | Pass |
+| W9–W11 | Gateway ou Queue em baixo, páginas de erro e entradas inválidas | Pass |
+| W13–W16 | WebSocket: push só com mudanças, painel sem recarregar, Gateway que reinicia, servidor que termina | Pass |
 | W17 | Página no telemóvel (emulação) | Pass |
-| W18 | HTTPS no servidor Web | Pass |
-| W19 | Certificado válido para os nomes da máquina | Pass |
-| W20 | Página e estatísticas em HTTPS (`wss://`) | Pass |
-| W21 | HTTPS mal configurado | Pass |
-| W22 | Falha longa da Gateway: a Web recupera | Pass |
-| W23 | Testes independentes da configuração da máquina | Pass |
-| W24 | Falha longa da Gateway: a consola recupera | Pass |
-| W25 | Falha longa da Queue: o indexar recupera | Pass |
-| W26 | Instalação numa VM Linux só com o README | Pass |
-| W27 | 2 máquinas: pesquisa e ligações iguais | Pass |
-| W28 | 2 máquinas: indexar pela Web, nos 2 barrels | Pass |
-| W29 | 2 máquinas: barrel novo recupera por gRPC | Pass |
-| W30 | 2 máquinas: painel com falha e recuperação de um barrel | Pass |
-| W31 | 2 máquinas: HTTPS | Pass |
+| W18–W21 | HTTPS: certificado, `wss://` e configuração errada | Pass |
+| W22, W24, W25 | Falhas de 4 minutos da Gateway e da Queue: a Web, a consola e a Gateway recuperam em cerca de 5 s | Pass |
+| W26–W31 | Ensaio em 2 máquinas: instalação só com o README, pesquisa, indexar, recuperação de um barrel, painel e HTTPS | Pass |
 | W32 | Barrel que volta aparece logo com o tamanho do índice | Pass |
-| W33 | Unitários do GitHub (REST e OAuth) | Pass |
-| W34 | Unitários das rotas do GitHub (login, callback, indexar) | Pass |
-| W35 | OAuth e pesquisa de código com o GitHub verdadeiro | Pass |
-| W36 | Login no GitHub pelo servidor Web | Pass |
-| W37 | Indexar 5 ficheiros do GitHub, de ponta a ponta | Pass |
-| W38 | Um servidor gRPC arrancado duas vezes na mesma porta termina com uma mensagem clara | Pass |
-| W39 | Unitários do pedido à IA | Pass |
-| W40 | Unitários da análise na Web (rota, caches, página) | Pass |
-| W41 | Pedido ao OpenRouter verdadeiro | Pass |
-| W42 | Análise por IA no browser, de ponta a ponta | Pass |
-| W43 | Modelos de reserva com o OpenRouter verdadeiro | Pass |
+| W35–W37 | GitHub verdadeiro: OAuth, pesquisa de código e 5 ficheiros indexados de ponta a ponta | Pass |
+| W38 | Servidor gRPC arrancado duas vezes na mesma porta termina com uma mensagem clara | Pass |
+| W41–W43 | OpenRouter verdadeiro: pedido, análise no browser e modelos de reserva | Pass |
 
 ## 6. Limitações conhecidas
 
 <!-- ~80 palavras. -->
 
-- O certificado do HTTPS é autoassinado: o browser avisa na primeira vez, e o certificado tem de ser gerado na rede onde se usa, porque inclui o IP da máquina.
-- Numa só máquina, o tempo médio de resposta aparece como 0.00 décimas de segundo (2 casas decimais, como na consola).
+- O certificado do HTTPS é autoassinado (o browser avisa) e inclui o IP da máquina, por isso gera-se na rede onde se usa.
 - Sem `WEB_SESSION_SECRET`, as sessões perdem-se quando o servidor reinicia.
 - O WebSocket não verifica a origem do browser: as estatísticas são públicas.
 - O uso em telemóvel só foi testado em emulação.
-- As páginas do GitHub trazem também o texto da interface (menus, "Sign in"), que entra no índice.
-- Os modelos de IA gratuitos mudam e têm limites diários; a análise só vê títulos e citações, e pode errar.
+- O texto da interface do GitHub (menus, "Sign in") também entra no índice.
+- Os modelos gratuitos mudam e têm limites diários; a análise só vê títulos e citações e pode errar.
