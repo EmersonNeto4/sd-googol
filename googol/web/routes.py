@@ -27,7 +27,7 @@ router = APIRouter()
 
 # Mensagem para um URL que não é um endereço web
 INVALID_URL = ("O URL tem de começar por http:// ou https:// e ter o nome de uma máquina, "
-               "sem espaços (ex.: https://www.uc.pt/)")
+               "sem espaços (ex.: https://docs.python.org/3/)")
 
 
 def clean_web_url(url):
