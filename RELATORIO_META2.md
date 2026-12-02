@@ -135,10 +135,9 @@ Seguimos a divisão do `CLAUDE.md`. O **Gonçalo Bento** fez o servidor Web Fast
 
 <!-- ~80 palavras. -->
 
-- O certificado do HTTPS é autoassinado: o browser avisa na primeira vez, e o certificado tem de ser gerado na rede onde se usa, porque inclui o IP da máquina.
-- Numa só máquina, o tempo médio de resposta aparece como 0.00 décimas de segundo (2 casas decimais, como na consola).
+- O certificado do HTTPS é autoassinado (o browser avisa) e inclui o IP da máquina, por isso gera-se na rede onde se usa.
 - Sem `WEB_SESSION_SECRET`, as sessões perdem-se quando o servidor reinicia.
 - O WebSocket não verifica a origem do browser: as estatísticas são públicas.
 - O uso em telemóvel só foi testado em emulação.
-- As páginas do GitHub trazem também o texto da interface (menus, "Sign in"), que entra no índice.
-- Os modelos de IA gratuitos mudam e têm limites diários; a análise só vê títulos e citações, e pode errar.
+- O texto da interface do GitHub (menus, "Sign in") também entra no índice.
+- Os modelos gratuitos mudam e têm limites diários; a análise só vê títulos e citações e pode errar.
