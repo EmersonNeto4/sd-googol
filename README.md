@@ -177,7 +177,7 @@ A análise de cada pesquisa fica guardada no servidor Web até ele reiniciar: re
 
 ### No dia da defesa (2 máquinas)
 
-A checklist pede 2 máquinas: a **máquina 1** corre a Queue, a Gateway, o barrel 1, um downloader e o cliente de consola; a **máquina 2** corre o barrel 2, o servidor Web e o browser. A checklist também aceita um portátil com uma VM: uma VM Linux com o seu próprio IP (ex.: no OrbStack ou no UTM) serve de máquina 2, instalada como qualquer outra máquina, seguindo este README (foi assim que ensaiámos, testes W26 a W31). Ao chegar à sala:
+A checklist pede 2 máquinas: a **máquina 1** corre a Queue, a Gateway, o barrel 1, um downloader e o cliente de consola; a **máquina 2** corre o barrel 2, o servidor Web e o browser. A checklist também aceita um portátil com uma VM: uma VM Linux com o seu próprio IP (ex.: no OrbStack ou no UTM) serve de máquina 2, instalada como qualquer outra máquina, seguindo este README (foi assim que fizemos o primeiro ensaio, testes W26 a W31; o ensaio final foi com duas máquinas ligadas pelo Tailscale, testes W48 a W51). Ao chegar à sala:
 
 1. Ligar as duas máquinas à mesma rede (ou à mesma VPN, ex.: Tailscale) e ver o IP de cada uma.
 2. **Nas duas máquinas**, no `googol.env`: `GATEWAY_HOST` e `QUEUE_HOST` com o IP da máquina 1 (ou as variáveis de ambiente com o mesmo nome).
@@ -185,7 +185,15 @@ A checklist pede 2 máquinas: a **máquina 1** corre a Queue, a Gateway, o barre
 4. **Na máquina 2**, para o HTTPS: gerar o certificado com o IP dela nessa rede (secção anterior, passo 1) e preencher o `secrets.env` (passo 2).
 5. Na OAuth App do GitHub, o *Authorization callback URL* tem de ser o do servidor Web nessa rede: `https://<IP da máquina 2>:8000/github/callback` (secção *Indexar ficheiros do GitHub*). E o `secrets.env` da máquina 2 tem de ter o `GITHUB_CLIENT_ID`, o `GITHUB_CLIENT_SECRET` e a `OPENROUTER_API_KEY`.
 6. Arrancar, pela ordem da secção *Arranque*: na máquina 1, a Queue, a Gateway, o barrel 1 e o downloader; na máquina 2, o barrel 2 e o servidor Web. Abrir o browser da máquina 2 em `https://<IP da máquina 2>:8000` e o cliente de consola na máquina 1.
-7. Confirmar: o painel da página inicial mostra os 2 barrels, e uma pesquisa feita no cliente de consola aparece no top 10 da Web.
+7. Confirmar: o downloader diz `indexado em 2 barrel(s)`, o painel da página inicial mostra os 2 barrels, e uma pesquisa feita no cliente de consola aparece no top 10 da Web.
+
+Se o downloader continuar em `indexado em 1 barrel(s)`, ou o browser não abrir a página, a firewall da máquina 2 está a bloquear as ligações. Em Windows, a firewall trata de forma diferente as redes públicas e as privadas, e o Tailscale conta como privada. Para abrir as portas do barrel 2 e do servidor Web, num PowerShell de administrador:
+
+```powershell
+New-NetFirewallRule -DisplayName "Googol" -Direction Inbound -Protocol TCP -LocalPort 8000,50062 -Action Allow
+```
+
+No fim, a regra apaga-se com `Remove-NetFirewallRule -DisplayName "Googol"`.
 
 ### Testes
 
