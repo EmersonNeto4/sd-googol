@@ -122,7 +122,7 @@ Seguimos a divisão do `CLAUDE.md`. O **Gonçalo Bento** fez o servidor Web Fast
 | W6–W8 | Indexar, pesquisar 10 a 10 e ver as ligações pela Web, igual à consola | Pass |
 | W9–W11 | Gateway ou Queue em baixo, páginas de erro e entradas inválidas | Pass |
 | W13–W16 | WebSocket: push só com mudanças, painel sem recarregar, Gateway que reinicia, servidor que termina | Pass |
-| W17 | Página no telemóvel (emulação) | Pass |
+| W17, W51 | Página no telemóvel: em emulação e num telemóvel verdadeiro | Pass |
 | W18–W21 | HTTPS: certificado, `wss://` e configuração errada | Pass |
 | W22, W24, W25, W45–W47 | Falhas de 4 minutos da Gateway, da Queue e de um barrel: todos os componentes recuperam em menos de 7 s | Pass |
 | W26–W31 | Ensaio em 2 máquinas: instalação só com o README, pesquisa, indexar, recuperação de um barrel, painel e HTTPS | Pass |
@@ -130,6 +130,7 @@ Seguimos a divisão do `CLAUDE.md`. O **Gonçalo Bento** fez o servidor Web Fast
 | W35–W37 | GitHub verdadeiro: OAuth, pesquisa de código e 5 ficheiros indexados de ponta a ponta | Pass |
 | W38 | Servidor gRPC arrancado duas vezes na mesma porta termina com uma mensagem clara | Pass |
 | W41–W43 | OpenRouter verdadeiro: pedido, análise no browser e modelos de reserva | Pass |
+| W48–W50 | Ensaio final em 2 máquinas verdadeiras: todas as funcionalidades, GitHub e IA em HTTPS, e 9 falhas vistas a partir da Web | Pass |
 
 ## 6. Limitações conhecidas
 
@@ -138,6 +139,5 @@ Seguimos a divisão do `CLAUDE.md`. O **Gonçalo Bento** fez o servidor Web Fast
 - O certificado do HTTPS é autoassinado (o browser avisa) e inclui o IP da máquina, por isso gera-se na rede onde se usa.
 - Sem `WEB_SESSION_SECRET`, as sessões perdem-se quando o servidor reinicia.
 - O WebSocket não verifica a origem do browser: as estatísticas são públicas.
-- O uso em telemóvel só foi testado em emulação.
 - O texto da interface do GitHub (menus, "Sign in") também entra no índice.
 - Os modelos gratuitos mudam e têm limites diários; a análise só vê títulos e citações e pode errar.
