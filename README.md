@@ -12,8 +12,10 @@ Implementação em **Python + gRPC**, com um frontend Web em **FastAPI**.
 ├── googol/            # Código do projeto (Gateway, Barrels, Downloaders, Queue, Cliente, Servidor Web), ver googol/README.md
 ├── tests/             # Testes unitários (pytest)
 ├── requirements.txt
-├── RELATORIO.md       # Relatório da Meta 1 (o motor distribuído)
-└── RELATORIO_META2.md # Relatório da Meta 2 (o servidor Web)
+├── RELATORIO.md         # Relatório da Meta 1 (o motor distribuído)
+├── RELATORIO.html       # O mesmo, em HTML, com o diagrama desenhado
+├── RELATORIO_META2.md   # Relatório da Meta 2 (o servidor Web)
+└── RELATORIO_META2.html # O mesmo, em HTML, com os diagramas desenhados
 ```
 
 ## Instalação
@@ -73,7 +75,7 @@ $env:GATEWAY_HOST="192.168.1.10"; python barrel.py config/barrel1.env
 
 Todos os comandos correm a partir de `googol/`, cada um num terminal (ou noutra máquina).
 
-1. **Queue:** `python queue_server.py`. Começa com o URL de `QUEUE_SEED`. O estado é só em memória: reiniciar a Queue começa uma fila limpa.
+1. **Queue:** `python queue_server.py`. Começa com o URL de `QUEUE_SEED`. O estado é só em memória: reiniciar a Queue perde a fila e recomeça só com o `QUEUE_SEED`.
 2. **Gateway:** `python gateway.py`.
 3. **Barrels:** um por terminal ou máquina, cada um com o seu ficheiro de configuração:
 
@@ -207,4 +209,4 @@ Os testes não precisam de nenhum componente a correr. Mais detalhes em [tests/R
 
 ## Documentação
 
-O relatório da Meta 2 é o [RELATORIO_META2.md](RELATORIO_META2.md); o da Meta 1, que explica o motor distribuído usado pela Web, é o [RELATORIO.md](RELATORIO.md). No repositório Git há também a pasta `docs/` (rascunho do relatório, decisões, plano de trabalho) e a `aulas/` (fichas das aulas práticas: a Ficha 3 resolvida, base da Meta 1, e as fichas 4, 5 e 6, base da Meta 2), que não fazem parte da entrega.
+O relatório da Meta 2 é o [RELATORIO_META2.md](RELATORIO_META2.md); o da Meta 1, que explica o motor distribuído usado pela Web, é o [RELATORIO.md](RELATORIO.md). Cada um tem também uma versão em HTML (`RELATORIO_META2.html` e `RELATORIO.html`), que abre em qualquer browser, sem internet, com os diagramas desenhados. No repositório Git há também a pasta `docs/` (rascunho do relatório, decisões, plano de trabalho) e a `aulas/` (fichas das aulas práticas: a Ficha 3 resolvida, base da Meta 1, e as fichas 4, 5 e 6, base da Meta 2), que não fazem parte da entrega.
