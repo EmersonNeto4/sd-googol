@@ -50,7 +50,7 @@ HTML_TYPES = ("text/html", "application/xhtml+xml")
 class Downloader:
     """Um downloader: pede URLs à Queue e processa-os um de cada vez."""
 
-    def __init__(self, queue, gateway, stopwords, http_timeout, rpc_timeout, store_retries):
+    def __init__(self, queue, gateway, stopwords, http_timeout, rpc_timeout, store_retries, reconnect_backoff):
         """Guarda as ligações e a configuração.
 
         :param queue: stub gRPC do serviço ``UrlQueue``.
@@ -60,6 +60,8 @@ class Downloader:
         :param rpc_timeout: segundos até desistir de uma chamada gRPC.
         :param store_retries: vezes que um ``StorePage`` é repetido num barrel
             que não confirmou, antes de desistir dele.
+        :param reconnect_backoff: espera máxima, em segundos, entre tentativas
+            de voltar a ligar a um barrel (``config.reconnect_backoff``).
         """
         self.queue = queue
         self.gateway = gateway
@@ -67,6 +69,7 @@ class Downloader:
         self.http_timeout = http_timeout
         self.rpc_timeout = rpc_timeout
         self.store_retries = store_retries
+        self.reconnect_backoff = reconnect_backoff
         self.barrel_stubs = {}  # endereço -> stub: reaproveita o canal gRPC entre URLs
         self.down = set()       # serviços em baixo, para só avisar quando caem e quando voltam
 
@@ -192,10 +195,15 @@ class Downloader:
         espera até ao timeout que ele aceite a ligação, em vez de falhar logo.
         Sem isto, todas as tentativas falhavam no mesmo instante, e um barrel a
         reiniciar não tinha tempo de voltar. Devolve ``True`` se o barrel confirmou.
+
+        O canal de cada barrel fica aberto entre URLs, por isso é criado com o
+        ``config.channel``: senão, um barrel que voltasse depois de uma falha
+        longa ficava cerca de 1 minuto sem receber páginas, e nenhum URL levava
+        ``AckUrl`` entretanto, porque faltava a confirmação dele (issue #66).
         """
         stub = self.barrel_stubs.get(barrel.address)
         if stub is None:
-            stub = googol_pb2_grpc.BarrelStub(grpc.insecure_channel(barrel.address))
+            stub = googol_pb2_grpc.BarrelStub(config.channel(barrel.address, self.reconnect_backoff))
             self.barrel_stubs[barrel.address] = stub
         attempts = 1 + self.store_retries
         for attempt in range(1, attempts + 1):
@@ -237,6 +245,7 @@ def main():
         store_retries = int(config.get(cfg, "DOWNLOADER_STORE_RETRIES"))
     except ValueError as e:
         sys.exit(f"Erro: valor inválido na configuração do downloader: {e}")
+    reconnect_backoff = config.reconnect_backoff(cfg)
     try:
         stopwords = parsing.load_stopwords()
     except OSError as e:
@@ -244,9 +253,11 @@ def main():
 
     queue_address = config.address(cfg, "queue")
     gateway_address = config.address(cfg, "gateway")
-    queue = googol_pb2_grpc.UrlQueueStub(grpc.insecure_channel(queue_address))
-    gateway = googol_pb2_grpc.GatewayStub(grpc.insecure_channel(gateway_address))
-    downloader = Downloader(queue, gateway, stopwords, http_timeout, rpc_timeout, store_retries)
+    # config.channel: depois de uma falha longa de um deles, volta a ligar-se depressa (issue #66)
+    queue = googol_pb2_grpc.UrlQueueStub(config.channel(queue_address, reconnect_backoff))
+    gateway = googol_pb2_grpc.GatewayStub(config.channel(gateway_address, reconnect_backoff))
+    downloader = Downloader(queue, gateway, stopwords, http_timeout, rpc_timeout, store_retries,
+                            reconnect_backoff)
     log.info("downloader a usar a Queue em %s e a Gateway em %s", queue_address, gateway_address)
     try:
         downloader.run(idle_wait)

@@ -5,3 +5,12 @@ beautifulsoup4
 psutil
 python-dotenv
 pytest
+# Servidor Web (Meta 2). Versões mínimas com que testámos: o código usa a forma
+# TemplateResponse(request, nome, ...) do Starlette, que as versões antigas não têm.
+fastapi>=0.165
+uvicorn>=0.55
+jinja2>=3.1
+python-multipart
+itsdangerous
+websockets
+httpx

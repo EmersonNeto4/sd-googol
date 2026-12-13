@@ -3,11 +3,11 @@
 Código base do PL3 (versão Python/gRPC), copiado de `PL/tutorial3-RMI-or-GRPC/python`.
 O professor indicou que este código pode ser reutilizado no projeto, desde que a ficha esteja resolvida e percebida.
 
-Enunciado: [../docs/ficha3_enunciado.pdf](../docs/ficha3_enunciado.pdf)
+Enunciado: [docs/ficha3_enunciado.pdf](../../docs/ficha3_enunciado.pdf)
 
 ## Executar
 
-A partir de `ficha3/search/`, depois de gerar o código gRPC (ver o [README principal](../README.md)), cada um num terminal:
+A partir de `aulas/ficha3-grpc/search/`, depois de gerar o código gRPC (ver o [README principal](../../README.md)), cada um num terminal:
 
 ```bash
 python indexServer.py   # servidor na porta 8183
@@ -32,4 +32,4 @@ python client.py        # URL (http...) para indexar, qualquer outra coisa para 
 - [x] Estatísticas a cada 10 `takeNext()`: tempo médio por página e memória
 - [ ] *(Opcional)* callback/stream de estatísticas dos robots, persistência, redistribuição de trabalho
 
-As decisões e as respostas às perguntas da ficha estão em [../docs/defesa.md](../docs/defesa.md).
+As decisões e as respostas às perguntas da ficha estão em [docs/defesa.md](../../docs/defesa.md).

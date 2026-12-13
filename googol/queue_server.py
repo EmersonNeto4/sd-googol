@@ -24,7 +24,6 @@ import sys
 import threading
 import time
 from collections import deque
-from concurrent import futures
 
 import grpc
 from google.protobuf import empty_pb2
@@ -241,13 +240,12 @@ def serve():
         sys.exit(f"Erro: valor inválido na configuração da Queue: {e}")
 
     servicer = UrlQueueServicer(timeout, max_retries, cfg.get("QUEUE_SEED"))
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
+    # config.server: um segundo arranque na mesma porta falha (issue #70)
+    server = config.server(max_workers=10)
     googol_pb2_grpc.add_UrlQueueServicer_to_server(servicer, server)
-    try:
-        # 0.0.0.0: aceita ligações de qualquer máquina, não só desta
-        server.add_insecure_port(f"0.0.0.0:{port}")
-    except RuntimeError as e:
-        sys.exit(f"Erro: não consegui usar a porta {port} (já está ocupada?): {e}")
+    # Em 0.0.0.0: aceita ligações de qualquer máquina, não só desta.
+    # Termina com uma mensagem clara se a porta já estiver ocupada.
+    config.listen(server, port, "a Queue")
     server.start()
     log.info("UrlQueue a escutar em 0.0.0.0:%d (timeout %.0f s, até %d regressos por URL)",
              port, timeout, max_retries)

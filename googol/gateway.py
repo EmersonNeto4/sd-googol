@@ -12,7 +12,6 @@ Arranque, a partir de ``googol/``::
 
     python gateway.py
 """
-from concurrent import futures
 import sys
 import threading
 import time
@@ -29,16 +28,19 @@ import parsing
 class GatewayServicer(googol_pb2_grpc.GatewayServicer):
     """Implementação do serviço ``Gateway`` do ``googol.proto``."""
 
-    def __init__(self, queue_address, stopwords, rpc_timeout, status_interval):
+    def __init__(self, queue_address, stopwords, rpc_timeout, status_interval, reconnect_backoff):
         """Prepara a Gateway.
 
         :param rpc_timeout: segundos até desistir de um pedido a um barrel ou à fila.
         :param status_interval: segundos entre verificações dos barrels.
+        :param reconnect_backoff: espera máxima, em segundos, entre tentativas de
+            voltar a ligar à Queue depois de uma falha (ver ``config.channel``).
         """
         self.stopwords = stopwords
         self.rpc_timeout = rpc_timeout
         self.status_interval = status_interval
-        self.queue = googol_pb2_grpc.UrlQueueStub(grpc.insecure_channel(queue_address))
+        # Volta a ligar depressa depois de uma falha longa da Queue (ver config.channel, issue #66)
+        self.queue = googol_pb2_grpc.UrlQueueStub(config.channel(queue_address, reconnect_backoff))
         # id do barrel -> {"address", "ready", "stub", "index_size"}
         self.barrels = {}
         # pesquisa -> número de vezes que foi feita (para o top 10)
@@ -88,6 +90,21 @@ class GatewayServicer(googol_pb2_grpc.GatewayServicer):
                 continue
             return barrel_id, response, time.time() - start
         return None
+
+    def update_index_size(self, barrel_id, stub):
+        """Pede o estado a um barrel e guarda o tamanho do índice.
+
+        Se o barrel não responder, não faz nada: tirá-lo da lista fica para o
+        ``check_barrels``, e o tamanho fica para a verificação seguinte.
+        """
+        try:
+            status = stub.GetStatus(empty_pb2.Empty(), timeout=self.rpc_timeout)
+        except grpc.RpcError:
+            return
+        with self.lock:
+            barrel = self.barrels.get(barrel_id)
+            if barrel is not None:
+                barrel["index_size"] = status.index_size
 
     def check_barrels(self):
         """Thread que, de ``status_interval`` em ``status_interval`` segundos, pede o estado a cada barrel.
@@ -206,7 +223,13 @@ class GatewayServicer(googol_pb2_grpc.GatewayServicer):
         print("Cliente cancelou a subscrição das estatísticas")
 
     def RegisterBarrel(self, request, context):
-        """Regista um barrel (ou confirma que continua vivo). Os barrels repetem isto de 5 em 5 s."""
+        """Regista um barrel (ou confirma que continua vivo). Os barrels repetem isto de 5 em 5 s.
+
+        Quando o barrel passa a pronto, pede-lhe logo o tamanho do índice, antes de
+        avisar os clientes subscritos. Sem isto, o barrel aparecia nas estatísticas
+        com 0 palavras até à verificação seguinte (``check_barrels``, de 2 em 2 s),
+        e no painel parecia que tinha perdido o índice (teste W30).
+        """
         with self.lock:
             barrel = self.barrels.get(request.id)
             is_new = barrel is None or barrel["address"] != request.address
@@ -220,6 +243,9 @@ class GatewayServicer(googol_pb2_grpc.GatewayServicer):
                 self.barrels[request.id] = barrel
             changed = is_new or barrel["ready"] != request.ready
             barrel["ready"] = request.ready
+            stub = barrel["stub"]
+        if changed and request.ready:
+            self.update_index_size(request.id, stub)
         if changed:
             state = "pronto" if request.ready else "a recuperar"
             print(f"Barrel {request.id} registado em {request.address} ({state})")
@@ -251,10 +277,12 @@ def serve():
     # Cada cliente subscrito às estatísticas ocupa uma thread enquanto o stream
     # estiver aberto (como o takeNext bloqueante na ficha 3): com poucas threads,
     # alguns clientes subscritos chegavam para a Gateway deixar de responder.
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=20))
-    servicer = GatewayServicer(config.address(cfg, "queue"), stopwords, rpc_timeout, status_interval)
+    # config.server: um segundo arranque na mesma porta falha (issue #70)
+    server = config.server(max_workers=20)
+    servicer = GatewayServicer(config.address(cfg, "queue"), stopwords, rpc_timeout, status_interval,
+                               config.reconnect_backoff(cfg))
     googol_pb2_grpc.add_GatewayServicer_to_server(servicer, server)
-    server.add_insecure_port(f"0.0.0.0:{port}")
+    config.listen(server, port, "a Gateway")
     server.start()
     print(f"Gateway a escutar na porta {port}")
     try:

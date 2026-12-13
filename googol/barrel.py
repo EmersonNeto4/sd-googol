@@ -13,7 +13,6 @@ Arranque, a partir de ``googol/``::
 
     python barrel.py config/barrel1.env
 """
-from concurrent import futures
 import hashlib
 import json
 import os
@@ -373,15 +372,18 @@ def serve():
         register_interval = float(config.get(cfg, "BARREL_REGISTER_INTERVAL"))
     except ValueError as e:
         sys.exit(f"Erro: valor inválido na configuração do barrel: {e}")
+    reconnect_backoff = config.reconnect_backoff(cfg)
 
     servicer = BarrelServicer(barrel_id, config.get(cfg, "BARREL_DATA"))
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
+    # config.server: um segundo arranque na mesma porta falha (issue #70)
+    server = config.server(max_workers=10)
     googol_pb2_grpc.add_BarrelServicer_to_server(servicer, server)
-    server.add_insecure_port(f"0.0.0.0:{port}")
+    config.listen(server, port, f"o barrel {barrel_id}")
     server.start()
     print(f"Barrel {barrel_id} a escutar na porta {port}")
 
-    gateway = googol_pb2_grpc.GatewayStub(grpc.insecure_channel(config.address(cfg, "gateway")))
+    # config.channel: depois de uma falha longa da Gateway, volta a registar-se depressa (issue #66)
+    gateway = googol_pb2_grpc.GatewayStub(config.channel(config.address(cfg, "gateway"), reconnect_backoff))
 
     try:
         # 1. Registar com ready = false: passa a receber as páginas novas dos

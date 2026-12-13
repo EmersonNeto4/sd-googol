@@ -1,0 +1,184 @@
+/*
+ * Estilo do Googol. Uma só coluna com largura máxima: no computador fica centrada,
+ * no telemóvel ocupa o ecrã todo, sem zoom nem deslocamento para os lados.
+ */
+
+body {
+    margin: 0;
+    font-family: system-ui, sans-serif;
+    line-height: 1.5;
+    color: #222;
+    background: #fff;
+}
+
+header, main, footer {
+    max-width: 50rem;
+    margin: 0 auto;
+    padding: 0 1rem;
+}
+
+header {
+    padding-top: 1rem;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid #ddd;
+}
+
+.logo {
+    font-size: 1.5rem;
+    font-weight: bold;
+    color: #1a5fb4;
+    text-decoration: none;
+}
+
+/* A caixa de pesquisa do cabeçalho fica por baixo do logótipo */
+form.search {
+    margin-top: 0.5rem;
+}
+
+footer {
+    margin-top: 3rem;
+    padding-top: 1rem;
+    padding-bottom: 1rem;
+    border-top: 1px solid #ddd;
+    font-size: 0.85rem;
+    color: #666;
+}
+
+/* Formulários: a caixa de texto ocupa a largura que sobra ao lado do botão */
+form {
+    display: flex;
+    gap: 0.5rem;
+}
+
+input {
+    flex: 1;
+    min-width: 0;
+    padding: 0.5rem;
+    font-size: 1rem;
+}
+
+button {
+    padding: 0.5rem 1rem;
+    font-size: 1rem;
+}
+
+/* Resultado de uma ação: confirmação a verde, erro a vermelho */
+.message {
+    color: #26a269;
+}
+
+.error {
+    color: #c01c28;
+}
+
+/* Resultados da pesquisa */
+.summary {
+    color: #666;
+}
+
+.results {
+    padding-left: 1.5rem;
+}
+
+.results li {
+    margin-bottom: 1.25rem;
+}
+
+.results .title {
+    font-size: 1.1rem;
+}
+
+.results .url {
+    color: #26a269;
+    font-size: 0.9rem;
+    overflow-wrap: anywhere;
+}
+
+.results .quote {
+    margin: 0.25rem 0;
+}
+
+.results .links {
+    font-size: 0.9rem;
+    color: #666;
+}
+
+.results .links a {
+    color: inherit;
+}
+
+/* Páginas que apontam para um URL */
+.backlinks li {
+    margin-bottom: 0.5rem;
+}
+
+/* Anterior à esquerda, seguinte à direita */
+.pages {
+    display: flex;
+    justify-content: space-between;
+}
+
+/* Análise por IA: uma caixa à parte, por cima dos resultados */
+.ai {
+    margin: 1rem 0 1.5rem;
+    padding: 0.5rem 1rem;
+    background: #f4f7fb;
+    border-left: 4px solid #1a5fb4;
+}
+
+.ai h2 {
+    margin: 0.25rem 0;
+    font-size: 1.1rem;
+}
+
+.ai .hint {
+    color: #666;
+    font-size: 0.9rem;
+}
+
+/* Indexar ficheiros do GitHub: o botão e o aviso lado a lado, e passam para baixo num ecrã estreito */
+form.github {
+    flex-wrap: wrap;
+    align-items: center;
+    margin-top: 1.5rem;
+}
+
+form.github .hint {
+    color: #666;
+    font-size: 0.9rem;
+}
+
+.github-result li {
+    overflow-wrap: anywhere;
+}
+
+/* Estatísticas em tempo real */
+.stats {
+    margin-top: 2rem;
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+th, td {
+    padding: 0.4rem;
+    text-align: left;
+    border-bottom: 1px solid #ddd;
+}
+
+/* Números (e os títulos das suas colunas) à direita, para se compararem de linha para linha */
+th:nth-child(2), th:nth-child(3), td:nth-child(2), td:nth-child(3) {
+    text-align: right;
+}
+
+/* "Barrel 1" não parte a linha no telemóvel */
+td:first-child {
+    white-space: nowrap;
+}
+
+/* URLs longos partem a linha em vez de alargarem a página no telemóvel */
+a {
+    overflow-wrap: anywhere;
+}

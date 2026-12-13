@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{#
+    Páginas que apontam para um URL. Variáveis dadas pela rota GET /backlinks:
+      url:       o URL de que se querem as ligações recebidas
+      backlinks: a lista dos URLs das páginas que apontam para ele, ou nada se houve um erro
+      error:     o motivo, se o URL não é um endereço web ou se a Gateway falhou
+    Com erro, o URL aparece como texto e não como link: pode não ser um endereço web
+    (ex.: "javascript:...", que como link seria executado ao clicar).
+#}
+
+{% block title %}Ligações para {{ url }} - Googol{% endblock %}
+
+{% block content %}
+<h1>Páginas que apontam para</h1>
+
+{% if error %}
+    <p>{{ url }}</p>
+    <p class="error">{{ error }}</p>
+{% else %}
+    <p><a href="{{ url }}" class="target">{{ url }}</a></p>
+    {% if not backlinks %}
+        <p>Nenhuma página conhecida aponta para este URL.</p>
+    {% else %}
+        <p class="summary">{{ backlinks|length }} página(s)</p>
+        <ul class="backlinks">
+        {% for link in backlinks %}
+            <li><a href="{{ link }}">{{ link }}</a></li>
+        {% endfor %}
+        </ul>
+    {% endif %}
+{% endif %}
+{% endblock %}
