@@ -4,35 +4,18 @@ Notas da aula de 2026-10-20 sobre a arquitetura do projeto.
 
 ## Índice
 
-1. [Quadros da aula](#quadros-da-aula)
-2. [Arquitetura geral](#arquitetura-geral)
-3. [Componentes](#componentes)
+1. [Arquitetura geral](#arquitetura-geral)
+2. [Componentes](#componentes)
    - [Cliente](#cliente)
    - [Gateway](#gateway)
    - [Queue (fila de URLs)](#queue-fila-de-urls)
    - [Downloaders](#downloaders)
    - [Storage Barrels (SB)](#storage-barrels-sb)
-4. [Estrutura do índice](#estrutura-do-índice)
-5. [Pesquisa](#pesquisa)
-6. [Estatísticas](#estatísticas)
-7. [Métodos RPC da Gateway](#métodos-rpc-da-gateway)
-8. [Checklist](#checklist)
-
----
-
-## Quadros da aula
-
-**Figura 1:** arquitetura inicial (Queue, Downloader, Gateway, Barrels, Clientes) e estrutura do índice
-
-![Figura 1](img/quadro1.jpeg)
-
-**Figura 2:** estatísticas (Top 10, barrels ativos), falha de um barrel e interseção dos termos de pesquisa
-
-![Figura 2](img/quadro2.jpeg)
-
-**Figura 3:** versão final, com a Queue de 2 filas e os métodos RPC da Gateway
-
-![Figura 3](img/quadro3.jpeg)
+3. [Estrutura do índice](#estrutura-do-índice)
+4. [Pesquisa](#pesquisa)
+5. [Estatísticas](#estatísticas)
+6. [Métodos RPC da Gateway](#métodos-rpc-da-gateway)
+7. [Checklist](#checklist)
 
 ---
 
