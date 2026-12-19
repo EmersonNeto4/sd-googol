@@ -8,9 +8,9 @@ Grupo de 2: Emerson Neto · Gonçalo Bento.
 
 As regras abaixo são para cumprir sempre, por qualquer elemento do grupo e por qualquer sessão do Claude Code. Se um pedido entrar em conflito com uma delas, para e pergunta antes de avançar.
 
-Contexto completo: [docs/WORKFLOW.md](docs/WORKFLOW.md) (divisão e plano da Meta 1), [docs/mini_guide.md](docs/mini_guide.md) (arquitetura das aulas), [docs/enunciado_meta1.pdf](docs/enunciado_meta1.pdf) e [docs/checklist_meta1.pdf](docs/checklist_meta1.pdf) (grelha de avaliação da Meta 1), [docs/enunciado_meta2.pdf](docs/enunciado_meta2.pdf) e [docs/checklist_meta2.pdf](docs/checklist_meta2.pdf) (grelha de avaliação da Meta 2).
+Contexto completo: [docs/WORKFLOW.md](docs/WORKFLOW.md) (divisão e plano da Meta 1), [docs/mini_guide.md](docs/mini_guide.md) (arquitetura das aulas). Os enunciados e as checklists (grelhas de avaliação) das Metas 1 e 2: material da cadeira, não incluído.
 
-Fichas das aulas práticas em [aulas/](aulas/), com os enunciados em `docs/fichaN_enunciado.pdf`: [ficha3-grpc](aulas/ficha3-grpc/) (base da Meta 1), [ficha4-fastapi](aulas/ficha4-fastapi/) (FastAPI e MVC), [ficha5-rest](aulas/ficha5-rest/) (consumir REST e IA) e [ficha6-websockets](aulas/ficha6-websockets/) (WebSockets). O código da Meta 2 segue o estilo destas fichas.
+As fichas das aulas práticas e os seus enunciados (material da cadeira, não incluído): ficha 3 gRPC (base da Meta 1), ficha 4 FastAPI e MVC, ficha 5 consumir REST e IA, e ficha 6 WebSockets. O código da Meta 2 segue o estilo destas fichas.
 
 ---
 
